@@ -30,14 +30,18 @@ class MaintenanceItem extends Model
         parent::boot();
 
         static::saved(function ($item) {
-            if ($item->maintenance && $item->maintenance->inventario) {
-                $item->maintenance->inventario->recalculatePrice();
+            if ($item->document_type === 'FACTURA' && $item->status === 'CONCILIADO'
+                && $item->maintenance && $item->maintenance->inventario
+                && $item->maintenance->inventario->status !== 'VENDIDO') {
+                $item->maintenance->inventario->recalculatePrice(true);
             }
         });
 
         static::deleted(function ($item) {
-            if ($item->maintenance && $item->maintenance->inventario) {
-                $item->maintenance->inventario->recalculatePrice();
+            if ($item->document_type === 'FACTURA' && $item->status === 'CONCILIADO'
+                && $item->maintenance && $item->maintenance->inventario
+                && $item->maintenance->inventario->status !== 'VENDIDO') {
+                $item->maintenance->inventario->recalculatePrice(true);
             }
         });
     }

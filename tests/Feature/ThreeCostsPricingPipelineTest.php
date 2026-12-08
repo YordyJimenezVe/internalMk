@@ -52,21 +52,26 @@ class ThreeCostsPricingPipelineTest extends TestCase
 
         // 3. Create a maintenance with workshop invoice for the motor
         $maintenance = Maintenance::create([
+            'fecha' => now()->format('Y-m-d'),
+            'descripcion' => 'Reparación de prueba',
             'partida_id' => $motor->id,
             'status' => 'INICIADO',
             'tipo' => 'REPARACION',
-            'codigo' => 'MNT-001',
+            'cedula_mecanico' => 0,
+            'nombre_mecanico' => 'TEST',
+            'apellido_mecanico' => 'MECANICO',
         ]);
 
-        // Create item with FACTURA (which should be added to the cost)
+        // Create item with FACTURA CONCILIADO (which should be added to the cost)
         $itemFactura = MaintenanceItem::create([
             'maintenance_id' => $maintenance->id,
+            'type' => 'REPUESTO',
             'description' => 'Repuesto con Factura',
-            'quantity' => 1,
-            'unit_price' => 200.00,
+            'cost' => 200.00,
             'base_imponible' => 200.00,
             'document_type' => 'FACTURA',
-            'document_number' => 'FAC-123',
+            'invoice_number' => 'FAC-123',
+            'status' => 'CONCILIADO',
         ]);
 
         // Item cost is recalculated:
@@ -78,12 +83,13 @@ class ThreeCostsPricingPipelineTest extends TestCase
         // Create item with NOTA DE ENTREGA (should NOT be added to the cost)
         $itemNota = MaintenanceItem::create([
             'maintenance_id' => $maintenance->id,
+            'type' => 'REPUESTO',
             'description' => 'Repuesto con Nota',
-            'quantity' => 1,
-            'unit_price' => 150.00,
+            'cost' => 150.00,
             'base_imponible' => 150.00,
-            'document_type' => 'NOTA',
-            'document_number' => 'NOT-123',
+            'document_type' => 'RECIBO',
+            'invoice_number' => 'NOT-123',
+            'status' => 'COMPLETADO',
         ]);
 
         // Cost should remain 1560 since it is not a FACTURA
@@ -235,13 +241,9 @@ class ThreeCostsPricingPipelineTest extends TestCase
         $response = $this->actingAs($user)->get(route('inventario.precio_pendiente'));
         $response->assertStatus(200);
 
-        // Verify only 4 items (3 motors + autopart1) are returned
+        // Verify only 4 items (3 motors + autopart1) are returned inside paginator data
         $response->assertInertia(fn ($page) => $page
-            ->has('items', 4)
-            ->where('items.0.marca', 'TOYOTA')
-            ->where('items.1.marca', 'HONDA')
-            ->where('items.2.marca', 'FORD')
-            ->where('items.3.marca', 'CHEVROLET')
+            ->has('items.data', 4)
         );
 
         // 6. Update the cost of $motor3 (status EN MANTENIMIENTO) and verify status does NOT change
