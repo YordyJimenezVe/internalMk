@@ -337,13 +337,16 @@ const formatSerial = (serial, imageUrl = null, tipo = '') => {
                                     <div class="grid grid-cols-2 gap-4">
                                         <div>
                                             <label class="block text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase mb-2 ml-1 text-indigo-600 dark:text-indigo-400" for="numero_factura">Nro. de Factura</label>
-                                            <input class="appearance-none block w-full bg-white dark:bg-gray-800 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded-xl py-3 px-4 shadow-sm focus:ring-2 focus:ring-indigo-500 transition-all font-black text-sm" name="numero_factura" type="text" placeholder="0001" required>
+                                            <input v-model="formData.numero_factura" class="appearance-none block w-full bg-white dark:bg-gray-800 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded-xl py-3 px-4 shadow-sm focus:ring-2 focus:ring-indigo-500 transition-all font-black text-sm" name="numero_factura" type="text" placeholder="0001" :required="!(formData.numero_control && formData.numero_control.trim())">
                                         </div>
                                         <div>
                                             <label class="block text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase mb-2 ml-1" for="numero_control">Nro. de Control</label>
-                                            <input class="appearance-none block w-full bg-gray-50 dark:bg-gray-900 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-xl py-3 px-4 focus:ring-2 focus:ring-indigo-500 transition-all font-bold text-sm" name="numero_control" type="text" placeholder="CONT-001">
+                                            <input v-model="formData.numero_control" class="appearance-none block w-full bg-gray-50 dark:bg-gray-900 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-xl py-3 px-4 focus:ring-2 focus:ring-indigo-500 transition-all font-bold text-sm" name="numero_control" type="text" placeholder="CONT-001" :required="!(formData.numero_factura && formData.numero_factura.trim())">
                                         </div>
                                     </div>
+                                    <p class="text-[10px] text-gray-400 dark:text-gray-500 font-semibold -mt-2 ml-1">
+                                        Indique al menos uno: Nro. de Factura o Nro. de Control.
+                                    </p>
 
                                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                         <!-- Client ID Card Preview -->

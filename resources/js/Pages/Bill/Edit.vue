@@ -275,14 +275,14 @@ const submitForm = () => {
                                     <label class="block text-[10px] font-bold text-indigo-400 uppercase ml-1" for="numero_factura">Nro. Factura</label>
                                     <div class="relative group">
                                         <i class="fa-solid fa-hashtag absolute left-4 top-1/2 -translate-y-1/2 text-indigo-400 transition-colors"></i>
-                                        <input v-model="form.numero_factura" class="appearance-none block w-full bg-indigo-50/30 dark:bg-indigo-900/10 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-900/30 rounded-2xl py-3.5 pl-12 pr-4 focus:ring-2 focus:ring-indigo-500 transition-all font-black" type="text" required>
+                                        <input v-model="form.numero_factura" class="appearance-none block w-full bg-indigo-50/30 dark:bg-indigo-900/10 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-900/30 rounded-2xl py-3.5 pl-12 pr-4 focus:ring-2 focus:ring-indigo-500 transition-all font-black" type="text" :required="!(form.numero_control && String(form.numero_control).trim())">
                                     </div>
                                 </div>
                                 <div class="space-y-2">
                                     <label class="block text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase ml-1" for="numero_control">Nro. Control</label>
                                     <div class="relative group">
                                         <i class="fa-solid fa-fingerprint absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 transition-colors"></i>
-                                        <input v-model="form.numero_control" class="appearance-none block w-full bg-gray-50 dark:bg-gray-900/50 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-2xl py-3.5 pl-12 pr-4 focus:ring-2 focus:ring-indigo-500 transition-all font-bold" type="text" required>
+                                        <input v-model="form.numero_control" class="appearance-none block w-full bg-gray-50 dark:bg-gray-900/50 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-2xl py-3.5 pl-12 pr-4 focus:ring-2 focus:ring-indigo-500 transition-all font-bold" type="text" :required="!(form.numero_factura && String(form.numero_factura).trim())">
                                     </div>
                                 </div>
                             </div>

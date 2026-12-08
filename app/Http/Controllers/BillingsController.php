@@ -166,11 +166,13 @@ class BillingsController extends Controller
     {
         $request->validate([
             'partida_id' => 'required|integer|exists:inventarios,id',
-            'numero_factura' => 'required|string|max:100',
+            'numero_factura' => 'required_without:numero_control|nullable|string|max:100',
+            'numero_control' => 'required_without:numero_factura|nullable|string|max:100',
             'client_name' => 'required|string|max:255',
             'warranty_months' => 'nullable|integer|min:' . Billing::MIN_WARRANTY_MONTHS . '|max:' . Billing::MAX_WARRANTY_MONTHS,
         ], [
-            'numero_factura.required' => 'Debe ingresar el número de factura antes de procesar.',
+            'numero_factura.required_without' => 'Debe ingresar el número de factura o el número de control antes de procesar.',
+            'numero_control.required_without' => 'Debe ingresar el número de factura o el número de control antes de procesar.',
             'client_name.required' => 'Debe ingresar el nombre del cliente antes de procesar.',
             'warranty_months.min' => 'La vigencia mínima de la póliza de garantía es de 1 mes.',
             'warranty_months.max' => 'La vigencia máxima de la póliza de garantía no puede exceder los 4 meses.',
@@ -370,8 +372,11 @@ class BillingsController extends Controller
 
         // Notify via Telegram Group (outside DB transaction so network latency never locks tables)
         $itemName = $inventario ? "{$inventario->marca} {$inventario->modelo}" : 'Ítem';
+        $docLabel = $partida->numero_factura
+            ? "📄 <b>Factura:</b> #{$partida->numero_factura}"
+            : "📄 <b>Control:</b> #{$partida->numero_control}";
         $telegramMessage = "✅ <b>Factura Registrada</b>\n\n"
-            . "📄 <b>Factura:</b> #{$partida->numero_factura}\n"
+            . "{$docLabel}\n"
             . "📦 <b>Artículo:</b> {$itemName}\n"
             . "👤 <b>Cliente:</b> {$partida->client_name}\n"
             . "💵 <b>Monto:</b> $" . number_format($partida->total, 2) . "\n"

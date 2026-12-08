@@ -499,6 +499,32 @@ class SystemAuditFixesTest extends TestCase
         ])->assertSessionHas('error');
 
         $this->assertEquals(1, \App\Models\ReverseBill::count());
+
+        // 5. Permitir facturar solo con numero_control (sin numero_factura)
+        $this->actingAs($this->superUser)->post(route('storeBilling'), [
+            'partida_id' => $motor2->id,
+            'fecha' => now()->format('Y-m-d'),
+            'hora' => '09:15',
+            'numero_factura' => '',
+            'numero_control' => 'CTRL-SOLO-200',
+            'client_name' => 'CLIENTE SOLO CONTROL',
+            'client_cedula' => 'V-22334455',
+            'big' => '1.000,00',
+            'iva' => '160,00',
+            'precio_total' => '1.160,00',
+            'value_divisa' => '100.0000',
+            'divisa' => '10.00',
+            'bs' => '0,00',
+            'observaciones' => 'MOTOR COMPLETO',
+            'idempotency_key' => 'test-only-control-3',
+        ])->assertRedirect(route('billing'));
+
+        $this->assertEquals(2, Billing::count());
+        $this->assertEquals('VENDIDO', $motor2->fresh()->status);
+        $this->assertDatabaseHas('billings', [
+            'partida_id' => $motor2->id,
+            'numero_control' => 'CTRL-SOLO-200',
+        ]);
     }
 
     public function test_global_search_and_client_lookup_endpoints(): void
