@@ -178,6 +178,10 @@ const getBrandSlug = (brandName) => {
         'mack': 'mack',
         'international': 'international',
         'daewoo': 'daewoo',
+        'weichai': 'weichai',
+        'weichay': 'weichai',
+        'allison': 'allison',
+        'alison': 'allison',
         'caterpillar': 'caterpillar',
         'cat': 'caterpillar',
         'fiat': 'fiat',
@@ -206,6 +210,8 @@ const getBrandLogoUrl = (brandName) => {
     if (slug === 'international') return '/international-logo.svg';
     if (slug === 'mack') return '/mack-logo.svg';
     if (slug === 'daewoo') return '/daewoo-logo.svg';
+    if (slug === 'weichai') return '/weichai-logo.svg';
+    if (slug === 'allison') return '/allison-logo.svg';
 
     if (slug === 'caterpillar') {
         return `https://cdn.simpleicons.org/${slug}/000000`;
@@ -258,6 +264,10 @@ const getBrandBadge = (brandName) => {
         return { color: 'bg-orange-700 text-white border-orange-600', icon: 'fa-solid fa-truck-moving', logoText: 'INTERNATIONAL' };
     } else if (b.includes('DAEWOO')) {
         return { color: 'bg-blue-800 text-white border-blue-700', icon: 'fa-solid fa-car', logoText: 'DAEWOO' };
+    } else if (b.includes('WEICHAI') || b.includes('WEICHAY')) {
+        return { color: 'bg-blue-900 text-white border-blue-700', icon: 'fa-solid fa-gears', logoText: 'WEICHAI' };
+    } else if (b.includes('ALLISON') || b.includes('ALISON')) {
+        return { color: 'bg-indigo-900 text-white border-indigo-700', icon: 'fa-solid fa-gears', logoText: 'ALLISON' };
     } else if (b.includes('CARIBE')) {
         return { color: 'bg-amber-700 text-white border-amber-600', icon: 'fa-solid fa-truck-pickup', logoText: 'CARIBE' };
     } else if (b.includes('CATERPILLAR') || b.includes('CAT')) {

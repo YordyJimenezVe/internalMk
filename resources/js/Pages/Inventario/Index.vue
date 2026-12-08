@@ -37,6 +37,14 @@ const getBrandSlug = (brand) => {
     if (b.includes('daewoo') || b.includes('daewo')) {
         return 'daewoo';
     }
+
+    if (b.includes('weichai') || b.includes('weichay')) {
+        return 'weichai';
+    }
+
+    if (b.includes('allison') || b.includes('alison')) {
+        return 'allison';
+    }
     
     const slugMap = {
         'toyota': 'toyota',
@@ -102,6 +110,14 @@ const getBrandIcon = (brand, id) => {
     
     if (slug === 'daewoo') {
         return '/daewoo-logo.svg';
+    }
+
+    if (slug === 'weichai') {
+        return '/weichai-logo.svg';
+    }
+
+    if (slug === 'allison') {
+        return '/allison-logo.svg';
     }
     
     const urls = [

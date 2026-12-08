@@ -204,7 +204,8 @@ class MonthlyInventoryReportController extends Controller
             'CUMMINS' => 'CU', 'MACK' => 'MK', 'INTERNATIONAL' => 'IN', 'CHERY' => 'CY',
             'DAEWOO' => 'DW', 'FIAT' => 'FT', 'SUZUKI' => 'SZ', 'RENAULT' => 'RN',
             'PEUGEOT' => 'PG', 'BMW' => 'BM', 'MERCEDES' => 'MB', 'MERCEDES-BENZ' => 'MB',
-            'CARIBE' => 'CB', 'CATERPILLAR' => 'CT', 'MINI' => 'MN'
+            'CARIBE' => 'CB', 'CATERPILLAR' => 'CT', 'MINI' => 'MN',
+            'WEICHAI' => 'WC', 'ALLISON' => 'AL'
         ];
         $brandCode = $brandMap[$marcaClean] ?? substr(preg_replace('/[^A-Z]/', '', $marcaClean), 0, 2);
         if (empty($brandCode)) {
@@ -623,7 +624,7 @@ class MonthlyInventoryReportController extends Controller
         unset($bItems);
 
         // Ordenar Marcas
-        $popularBrandsOrder = ['CHEVROLET', 'FORD', 'TOYOTA', 'JEEP', 'HYUNDAI', 'NISSAN', 'MITSUBISHI', 'DODGE', 'RAM', 'CHRYSLER', 'HONDA', 'MAZDA', 'ISUZU', 'CHERY', 'VOLKSWAGEN', 'CUMMINS', 'MACK', 'INTERNATIONAL', 'DAEWOO'];
+        $popularBrandsOrder = ['CHEVROLET', 'FORD', 'TOYOTA', 'JEEP', 'HYUNDAI', 'NISSAN', 'MITSUBISHI', 'DODGE', 'RAM', 'CHRYSLER', 'HONDA', 'MAZDA', 'ISUZU', 'CHERY', 'VOLKSWAGEN', 'CUMMINS', 'MACK', 'INTERNATIONAL', 'DAEWOO', 'WEICHAI', 'ALLISON'];
 
         uksort($byBrand, function ($a, $b) use ($popularBrandsOrder) {
             if ($a === 'OTRAS MARCAS') return 1;
