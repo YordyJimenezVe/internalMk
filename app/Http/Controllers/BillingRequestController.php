@@ -293,11 +293,20 @@ class BillingRequestController extends Controller
                 $quantity = max(1, (int) ($billingRequest->quantity ?? 1));
                 $unitUsd = (float) ($billingRequest->price ?? 0);
                 $totalUsd = round($unitUsd * $quantity, 2);
-                $bcvRate = app(\App\Services\BcvRateService::class)->getLatestRate();
-                $declaredUsd = app(\App\Services\PricingService::class)->calculateDeclaredUsdForBilling($partida, $bcvRate);
+                $latestRate = app(\App\Services\BcvRateService::class)->getLatestRate();
+                $pricingService = app(\App\Services\PricingService::class);
+                $registeredRate = $pricingService->resolveRate($partida, $latestRate);
+                $bcvRate = ($billingRequest->tasa_bcv && (float) $billingRequest->tasa_bcv > 0)
+                    ? (float) $billingRequest->tasa_bcv
+                    : $registeredRate;
+                $declaredUsd = $pricingService->calculateDeclaredUsdForBilling($partida, $bcvRate);
                 $baseUsd = $declaredUsd > 0 ? $declaredUsd : $totalUsd;
 
-                $bigBs = $bcvRate > 0 ? round($baseUsd * $bcvRate, 2) : 0.0;
+                $usingRegisteredRate = $registeredRate > 0 && abs($bcvRate - $registeredRate) < 0.0001;
+                $storedPriceBs = (float) ($partida->price ?? 0);
+                $bigBs = ($usingRegisteredRate && $storedPriceBs > 0)
+                    ? round($storedPriceBs, 2)
+                    : ($bcvRate > 0 ? round($baseUsd * $bcvRate, 2) : 0.0);
                 $ivaBs = round($bigBs * 0.16, 2);
                 $totalBs = round($bigBs + $ivaBs, 2);
 

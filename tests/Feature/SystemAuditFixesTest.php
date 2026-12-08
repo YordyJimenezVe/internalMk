@@ -647,4 +647,94 @@ class SystemAuditFixesTest extends TestCase
             ->where('delayedOutflows.0.description', 'Rectificación de Cigüeñal')
         );
     }
+
+    public function test_billing_uses_registered_rate_by_default_and_respects_today_rate_from_billing_request(): void
+    {
+        ExchangeRate::create(['rate' => 940.0000, 'source' => 'BCV']);
+        app(BcvRateService::class)->clearCache();
+
+        $motorRegistered = Inventario::create([
+            'tipo' => 'MOTOR COMPLETO',
+            'origen' => 'NACIONAL',
+            'marca' => 'WEICHAI',
+            'modelo' => 'WP12/430 HP',
+            'año' => '2020',
+            'codInv' => '8301',
+            'status' => 'DISPONIBLE',
+            'costo' => 804.63,
+            'costo_importacion_unitario' => 752716.80,
+            'porcentaje_utilidad' => 30.00,
+            'tasa_bcv' => 935.4819,
+            'fecha_tasa_bcv' => '2026-12-04',
+            'price' => '978531.84',
+            'price_sale' => '1213.38',
+        ]);
+
+        // 1. Show view passes registered rate
+        $this->actingAs($this->superUser)
+            ->get(route('showInventario', $motorRegistered->id))
+            ->assertStatus(200)
+            ->assertInertia(fn ($page) => $page->where('tasa_bcv', 935.4819));
+
+        // 2. Direct Bill/Create without request uses registered rate
+        $this->actingAs($this->superUser)
+            ->get(route('createBilling', $motorRegistered->id))
+            ->assertStatus(200)
+            ->assertInertia(fn ($page) => $page->where('tasa_bcv', 935.4819));
+
+        // 3. BillingRequest choosing today's rate passes today's rate to Bill/Create
+        $reqToday = \App\Models\BillingRequest::create([
+            'partida_id' => $motorRegistered->id,
+            'user_id' => $this->superUser->id,
+            'quantity' => 1,
+            'price' => 1213.38,
+            'tasa_bcv' => 940.0000,
+            'fecha_tasa_bcv' => now()->format('Y-m-d'),
+            'client_name' => 'CLIENTE HOY',
+            'status' => 'pending',
+        ]);
+
+        $this->actingAs($this->superUser)
+            ->get(route('createBilling', ['id' => $motorRegistered->id, 'request_id' => $reqToday->id]))
+            ->assertStatus(200)
+            ->assertInertia(fn ($page) => $page->where('tasa_bcv', 940));
+
+        // 4. Batch processing a request with registered rate keeps exact registered Bs. and rate
+        $motorBatch = Inventario::create([
+            'tipo' => 'MOTOR COMPLETO',
+            'origen' => 'NACIONAL',
+            'marca' => 'WEICHAI',
+            'modelo' => 'WP12/430 HP',
+            'año' => '2020',
+            'codInv' => '8302',
+            'status' => 'DISPONIBLE',
+            'costo' => 804.63,
+            'costo_importacion_unitario' => 752716.80,
+            'porcentaje_utilidad' => 30.00,
+            'tasa_bcv' => 935.4819,
+            'fecha_tasa_bcv' => '2026-12-04',
+            'price' => '978531.84',
+            'price_sale' => '1213.38',
+        ]);
+
+        $reqRegistered = \App\Models\BillingRequest::create([
+            'partida_id' => $motorBatch->id,
+            'user_id' => $this->superUser->id,
+            'quantity' => 1,
+            'price' => 1213.38,
+            'tasa_bcv' => 935.4819,
+            'fecha_tasa_bcv' => '2026-12-04',
+            'client_name' => 'CLIENTE REGISTRADA',
+            'status' => 'pending',
+        ]);
+
+        $this->actingAs($this->superUser)
+            ->post(route('billing.requests.process'), ['request_ids' => [$reqRegistered->id]])
+            ->assertSessionHasNoErrors();
+
+        $createdBill = Billing::where('partida_id', $motorBatch->id)->first();
+        $this->assertNotNull($createdBill);
+        $this->assertEquals('935.4819', $createdBill->value_divisa);
+        $this->assertEquals('978.531,84', $createdBill->big);
+    }
 }

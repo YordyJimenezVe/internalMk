@@ -138,9 +138,12 @@ class BillingsController extends Controller
 
         $billing->serial_image_url = $billing->serial_image_path ? asset('storage/' . $billing->serial_image_path) : null;
 
-        $tasa = app(\App\Services\BcvRateService::class)->getLatestRate();
+        $latestRate = app(\App\Services\BcvRateService::class)->getLatestRate();
         $billing->loadMissing(['container', 'maintenances.items']);
-        $costoDeclarado = app(\App\Services\PricingService::class)->calculateDeclaredUsdForBilling($billing, $tasa);
+        $pricingService = app(\App\Services\PricingService::class);
+        $registeredRate = $pricingService->resolveRate($billing, $latestRate);
+        $tasa = ($requestTasa && $requestTasa > 0) ? $requestTasa : $registeredRate;
+        $costoDeclarado = $pricingService->calculateDeclaredUsdForBilling($billing, $tasa);
 
         return inertia('Bill/Create', [
             'data' => $billing,

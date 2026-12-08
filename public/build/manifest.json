@@ -346,7 +346,7 @@
     "src": "resources/js/Pages/Bill/Return.vue"
   },
   "resources/js/Pages/BillingRequest/Index.vue": {
-    "file": "assets/Index-sUcA0a99.js",
+    "file": "assets/Index-cXrMWTGj.js",
     "imports": [
       "_vendor-vue-VeuPqI-A.js",
       "_AppLayout-pLxyTuoQ.js",
@@ -449,7 +449,7 @@
     "src": "resources/js/Pages/Inventario/Edit.vue"
   },
   "resources/js/Pages/Inventario/Index.vue": {
-    "file": "assets/Index-8R7qFqo-.js",
+    "file": "assets/Index-YjyOumV2.js",
     "imports": [
       "_vendor-vue-VeuPqI-A.js",
       "_AppLayout-pLxyTuoQ.js",
@@ -473,7 +473,7 @@
     "src": "resources/js/Pages/Inventario/PrecioPendiente.vue"
   },
   "resources/js/Pages/Inventario/Show.vue": {
-    "file": "assets/Show-C9HsTXDN.js",
+    "file": "assets/Show-LuiER4cX.js",
     "imports": [
       "_vendor-vue-VeuPqI-A.js",
       "_AppLayout-pLxyTuoQ.js",
@@ -760,7 +760,7 @@
   },
   "resources/js/app.js": {
     "css": [
-      "assets/app-Yhn8hzLx.css"
+      "assets/app-_lJO5N0c.css"
     ],
     "dynamicImports": [
       "resources/js/Pages/API/Index.vue",
@@ -812,7 +812,7 @@
       "resources/js/Pages/Users/Index.vue",
       "resources/js/Pages/Welcome.vue"
     ],
-    "file": "assets/app-NxPHPFoC.js",
+    "file": "assets/app-85eia6QR.js",
     "imports": [
       "_vendor-vue-VeuPqI-A.js",
       "_icons-6Vt9da0g.js"

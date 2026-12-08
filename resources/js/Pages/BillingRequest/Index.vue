@@ -503,7 +503,7 @@ const goToCreateBilling = (id, requestId) => {
                                             <span class="text-[11px] font-black text-gray-800 dark:text-white mt-1 border-t border-gray-100 dark:border-gray-700 pt-1 w-20">Total: ${{ (req.price * req.quantity).toFixed(2) }}</span>
                                             <span v-if="req.tasa_bcv" class="text-[9px] font-bold text-emerald-600 dark:text-emerald-400 mt-1 flex items-center gap-1">
                                                 <i class="fa-solid fa-earth-americas text-[8px]"></i>
-                                                Bs. {{ parseFloat(req.tasa_bcv).toFixed(2) }}
+                                                Bs. {{ parseFloat(req.tasa_bcv).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) }}
                                             </span>
                                         </div>
                                     </td>
@@ -609,7 +609,7 @@ const goToCreateBilling = (id, requestId) => {
                                         <label class="block text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest ml-1">Tasa BCV (Bs./$)</label>
                                         <div class="relative group">
                                             <i class="fa-solid fa-earth-americas absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 group-focus-within:text-blue-500 transition-colors"></i>
-                                            <input v-model="editForm.tasa_bcv" type="number" step="0.01" class="block w-full bg-gray-50 dark:bg-gray-900/50 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-2xl py-3.5 pl-12 pr-4 focus:ring-2 focus:ring-blue-500 transition-all font-bold outline-none" placeholder="0.00">
+                                            <input v-model="editForm.tasa_bcv" type="number" step="0.0001" class="block w-full bg-gray-50 dark:bg-gray-900/50 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-2xl py-3.5 pl-12 pr-4 focus:ring-2 focus:ring-blue-500 transition-all font-bold outline-none" placeholder="0.0000">
                                         </div>
                                     </div>
                                 </div>

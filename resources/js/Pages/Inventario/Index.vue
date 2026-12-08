@@ -64,32 +64,29 @@ const getBillingTotals = (row) => {
     }
     const costoTaller = parseFloat(row.costo_taller || 0) || 0;
     
-    let bigBsOriginal = parseFloat(row.price || 0);
-    if (!bigBsOriginal || bigBsOriginal <= 0) {
-        bigBsOriginal = baseCosto + costoTaller;
+    let bigBs = parseFloat(row.price || 0);
+    if (!bigBs || bigBs <= 0) {
+        bigBs = baseCosto + costoTaller;
     }
 
-    const rateItem = parseFloat(row.tasa_bcv || row.container?.tasa_bcv || 0);
-    const rateToday = parseFloat(page.props.tasa_bcv_hoy || 0) || rateItem;
-
-    let bigBs = bigBsOriginal;
-    let bigUsd = 0;
-    if (rateItem > 0) {
-        bigUsd = bigBsOriginal / rateItem;
-    }
-
-    if (rateItem > 0 && rateToday > 0 && rateToday !== rateItem) {
-        bigBs = bigUsd * rateToday;
+    let rateItem = parseFloat(row.tasa_bcv || row.container?.tasa_bcv || 0);
+    if (!rateItem || rateItem <= 0) {
+        const costoUsd = parseFloat(row.costo || 0);
+        const costoBs = parseFloat(row.costo_importacion_unitario || 0);
+        if (costoUsd > 0 && costoBs > 0) {
+            rateItem = costoBs / costoUsd;
+        }
     }
 
     const totalBs = bigBs * 1.16;
-    const totalUsd = bigUsd > 0 ? (bigUsd * 1.16) : 0;
+    const totalUsd = rateItem > 0 ? (totalBs / rateItem) : 0;
 
     return {
         hasCost: true,
         bigBs: bigBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
         totalBs: totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-        totalUsd: totalUsd > 0 ? totalUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : null
+        totalUsd: totalUsd > 0 ? totalUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : null,
+        rateUsed: rateItem > 0 ? rateItem.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) : null
     };
 };
 
@@ -406,6 +403,9 @@ const confirmDelete = () => {
                                 </span>
                                 <span v-if="getBillingTotals(row).totalUsd" class="text-[10px] font-extrabold text-indigo-600 dark:text-indigo-400 font-mono">
                                     ($ {{ getBillingTotals(row).totalUsd }} USD)
+                                </span>
+                                <span v-if="getBillingTotals(row).rateUsed" class="text-[9px] font-semibold text-gray-400 dark:text-gray-500 font-mono">
+                                    Tasa: Bs. {{ getBillingTotals(row).rateUsed }}
                                 </span>
                             </template>
                             <template v-else>

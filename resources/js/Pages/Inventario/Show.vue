@@ -160,12 +160,35 @@ const getInitialSerial = (serial) => {
 
 const todayStr = new Date().toISOString().split('T')[0];
 
+const normalizeDateForInput = (rawDate) => {
+    if (!rawDate) return '';
+    const str = String(rawDate).trim();
+    const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+    const dmyMatch = str.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+    if (dmyMatch) return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
+    return '';
+};
+
+const registeredRateNum = computed(() => {
+    const r = parseFloat(props.tasa_bcv || 0);
+    return r > 0 ? r : 0;
+});
+const registeredRateStr = computed(() => (registeredRateNum.value > 0 ? registeredRateNum.value.toFixed(4) : ''));
+const registeredDateStr = normalizeDateForInput(props.inventario.fecha_tasa_bcv || props.inventario.container?.fecha) || todayStr;
+const todayRateNum = computed(() => {
+    const r = parseFloat(page.props.tasa_bcv_hoy || 0);
+    return r > 0 ? r : 0;
+});
+const useTodayRate = ref(false);
+let suppressDateRateFetch = false;
+
 const form = useForm({
     partida_id: props.inventario.id,
     second_partida_id: null,
     price: '',
-    tasa_bcv: props.tasa_bcv || '',
-    fecha_tasa_bcv: todayStr,
+    tasa_bcv: registeredRateStr.value,
+    fecha_tasa_bcv: registeredDateStr,
     client_name: '',
     client_cedula: '',
     client_phone: '',
@@ -405,7 +428,26 @@ const fetchRateByDate = async (selectedDate) => {
     }
 };
 
+const onToggleUseTodayRate = async () => {
+    suppressDateRateFetch = true;
+    if (useTodayRate.value) {
+        form.fecha_tasa_bcv = todayStr;
+        if (todayRateNum.value > 0) {
+            form.tasa_bcv = todayRateNum.value.toFixed(4);
+        } else {
+            await fetchRateByDate(todayStr);
+        }
+    } else {
+        form.fecha_tasa_bcv = registeredDateStr;
+        form.tasa_bcv = registeredRateStr.value;
+    }
+    setTimeout(() => {
+        suppressDateRateFetch = false;
+    }, 0);
+};
+
 watch(() => form.fecha_tasa_bcv, (newDate) => {
+    if (suppressDateRateFetch) return;
     if (newDate) {
         fetchRateByDate(newDate);
     }
@@ -742,7 +784,7 @@ const submitBilling = () => {
                                                 <span class="text-xs font-black text-indigo-600 dark:text-indigo-400">
                                                     $ {{ (baseImponible / parseFloat(props.tasa_bcv)).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) }}
                                                 </span>
-                                                <span class="text-[8px] text-gray-400 font-medium">Tasa: Bs. {{ parseFloat(props.tasa_bcv).toFixed(2) }}</span>
+                                                <span class="text-[8px] text-gray-400 font-medium">Tasa: Bs. {{ parseFloat(props.tasa_bcv).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) }}</span>
                                                 <span v-if="props.inventario.fecha_tasa_bcv" class="text-[8px] text-indigo-500 font-bold">Fecha Tasa: {{ props.inventario.fecha_tasa_bcv }}</span>
                                             </div>
                                         </div>
@@ -873,6 +915,28 @@ const submitBilling = () => {
                                 </div>
 
                                 <form v-else-if="canRequestBilling" @submit.prevent="submitBilling" class="space-y-5">
+                                    <!-- Selector de Tasa: Registrada vs Día Actual -->
+                                    <label class="flex items-start gap-3 p-3.5 rounded-2xl border cursor-pointer transition-all"
+                                        :class="useTodayRate ? 'bg-amber-400/20 border-amber-300/60' : 'bg-white/10 border-white/20 hover:bg-white/15'">
+                                        <input
+                                            v-model="useTodayRate"
+                                            @change="onToggleUseTodayRate"
+                                            type="checkbox"
+                                            class="mt-0.5 h-4 w-4 rounded border-white/40 text-amber-400 focus:ring-amber-300 bg-white/10"
+                                        >
+                                        <div class="flex-1 min-w-0">
+                                            <span class="block text-xs font-extrabold uppercase tracking-wide text-white">
+                                                Facturar con tasa BCV del día actual
+                                            </span>
+                                            <span v-if="useTodayRate" class="block text-[11px] text-amber-200 font-semibold mt-0.5">
+                                                Tasa de hoy: Bs. {{ todayRateNum > 0 ? todayRateNum.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) : 'consultando...' }} ({{ todayStr }})
+                                            </span>
+                                            <span v-else class="block text-[11px] text-white/75 font-medium mt-0.5">
+                                                Por defecto se usa la tasa registrada del artículo: Bs. {{ registeredRateNum > 0 ? registeredRateNum.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) : 'N/A' }}
+                                            </span>
+                                        </div>
+                                    </label>
+
                                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                         <div>
                                             <label class="block text-xs font-bold mb-2 uppercase opacity-80">Precio Final ($)</label>
@@ -883,7 +947,7 @@ const submitBilling = () => {
                                                 <span>Tasa BCV (Bs./$)</span>
                                                 <span v-if="fetchingRate" class="text-[10px] lowercase text-amber-300 font-normal">buscando...</span>
                                             </label>
-                                            <input v-model="form.tasa_bcv" type="number" step="0.01" class="block w-full bg-white/10 border border-white/20 rounded-xl py-3 px-4 text-white placeholder-white/40 focus:ring-2 focus:ring-white outline-none font-bold" placeholder="0.00">
+                                            <input v-model="form.tasa_bcv" type="number" step="0.0001" class="block w-full bg-white/10 border border-white/20 rounded-xl py-3 px-4 text-white placeholder-white/40 focus:ring-2 focus:ring-white outline-none font-bold" placeholder="0.0000">
                                         </div>
                                     </div>
                                     
