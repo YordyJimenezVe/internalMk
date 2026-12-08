@@ -1,7 +1,9 @@
 <script setup>
 import AppLayout from '@/Layouts/AppLayout.vue';
 import DataTable from '@/Components/DataTable.vue';
+import ConfirmModal from '@/Components/ConfirmModal.vue';
 import { router, Link } from '@inertiajs/vue3';
+import { ref } from 'vue';
 
 defineProps({
   containers: Object, // Changed to Object to support Pagination
@@ -25,11 +27,22 @@ const formatoMiles = (number) => {
   return number.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 }
 
-const eliminarContainer = id => {
-  if (!confirm('¿Estás seguro de que quieres eliminar este Contenedor?')) {
-    return;
-  }
-  router.delete(route('deleteContainer', id));
+const deleteTargetId = ref(null);
+const deleting = ref(false);
+
+const eliminarContainer = (id) => {
+  deleteTargetId.value = id;
+};
+
+const confirmEliminarContainer = () => {
+  if (!deleteTargetId.value) return;
+  deleting.value = true;
+  router.delete(route('deleteContainer', deleteTargetId.value), {
+    onFinish: () => {
+      deleting.value = false;
+      deleteTargetId.value = null;
+    },
+  });
 };
 </script>
 
@@ -108,6 +121,16 @@ const eliminarContainer = id => {
                         </div>
                     </template>
                 </DataTable>
+                <ConfirmModal
+                    :show="deleteTargetId !== null"
+                    title="Eliminar Contenedor"
+                    message="¿Estás seguro de que quieres eliminar este contenedor? Esta acción no se puede deshacer."
+                    confirm-text="Sí, eliminar"
+                    variant="danger"
+                    :processing="deleting"
+                    @confirm="confirmEliminarContainer"
+                    @cancel="deleteTargetId = null"
+                />
             </div>
         </div>
     </AppLayout>

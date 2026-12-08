@@ -61,6 +61,10 @@ Route::middleware([
         Route::get('/scan', [\App\Http\Controllers\ScanController::class, 'index'])->name('scan.index');
     });
 
+    // Global Search (Ctrl+K) & Client Autocomplete
+    Route::get('/api/global-search', [\App\Http\Controllers\GlobalSearchController::class, 'search'])->name('api.global_search');
+    Route::get('/api/clients/lookup', [\App\Http\Controllers\GlobalSearchController::class, 'clientLookup'])->name('api.clients.lookup');
+
     // Global Scanner Process (accessible by any authenticated user, redirects based on role authorization)
     Route::post('/scan/process', [\App\Http\Controllers\ScanController::class, 'process'])->name('scan.process');
 
@@ -129,6 +133,7 @@ Route::middleware([
     // Billing Read Access
     Route::group(['middleware' => ['check_permission:view billing']], function () {
         Route::get('/billing', 'App\Http\Controllers\BillingsController@index')->name('billing');
+        Route::get('/billing/daily-close', 'App\Http\Controllers\BillingsController@dailyClose')->name('billing.daily_close');
         Route::get('/billing/pdf/{id}', 'App\Http\Controllers\BillingsController@pdf')->name('billing.pdf');
         Route::get('/billing/warranty/{id}', 'App\Http\Controllers\BillingsController@warrantyPdf')->name('billing.warranty');
         Route::get('/billing-requests', 'App\Http\Controllers\BillingRequestController@index')->name('billing.requests.index');

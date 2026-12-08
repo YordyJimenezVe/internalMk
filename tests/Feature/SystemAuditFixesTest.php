@@ -410,4 +410,241 @@ class SystemAuditFixesTest extends TestCase
         $response->assertJsonPath('1.tipo_vehiculo', 'Automóvil');
         $response->assertJsonPath('2.tipo_vehiculo', 'Camioneta');
     }
+
+    public function test_billing_store_rejects_empty_and_duplicate_invoice_numbers_and_double_return(): void
+    {
+        $motor1 = Inventario::create([
+            'tipo' => 'MOTOR COMPLETO',
+            'origen' => 'NACIONAL',
+            'marca' => 'CHEVROLET',
+            'modelo' => '5.3L',
+            'año' => '2015',
+            'codInv' => '9001',
+            'status' => 'DISPONIBLE',
+            'price' => '500.00',
+        ]);
+        $motor2 = Inventario::create([
+            'tipo' => 'MOTOR COMPLETO',
+            'origen' => 'NACIONAL',
+            'marca' => 'FORD',
+            'modelo' => '5.4L',
+            'año' => '2014',
+            'codInv' => '9002',
+            'status' => 'DISPONIBLE',
+            'price' => '600.00',
+        ]);
+
+        // 1. Campos vacíos obligatorios deben rechazarse
+        $this->actingAs($this->superUser)->post(route('storeBilling'), [
+            'partida_id' => $motor1->id,
+            'fecha' => now()->format('Y-m-d'),
+            'hora' => '09:00',
+            'numero_factura' => '',
+            'client_name' => '',
+            'precio_total' => '100,00',
+            'idempotency_key' => 'test-empty-1',
+        ])->assertSessionHasErrors(['numero_factura', 'client_name']);
+
+        $this->assertEquals(0, Billing::count());
+
+        // 2. Factura válida se crea correctamente
+        $this->actingAs($this->superUser)->post(route('storeBilling'), [
+            'partida_id' => $motor1->id,
+            'fecha' => now()->format('Y-m-d'),
+            'hora' => '09:05',
+            'numero_factura' => 'FAC-UNICA-100',
+            'numero_control' => 'CTRL-100',
+            'client_name' => 'EMPRESA TEST C.A.',
+            'client_cedula' => 'J-12345678-9',
+            'big' => '1.000,00',
+            'iva' => '160,00',
+            'precio_total' => '1.160,00',
+            'value_divisa' => '100.0000',
+            'divisa' => '10.00',
+            'bs' => '0,00',
+            'observaciones' => 'MOTOR COMPLETO',
+            'idempotency_key' => 'test-valid-1',
+        ])->assertRedirect(route('billing'));
+
+        $this->assertEquals(1, Billing::count());
+        $this->assertEquals('VENDIDO', $motor1->fresh()->status);
+
+        // 3. Número de factura duplicado activo debe rechazarse
+        $this->actingAs($this->superUser)->post(route('storeBilling'), [
+            'partida_id' => $motor2->id,
+            'fecha' => now()->format('Y-m-d'),
+            'hora' => '09:10',
+            'numero_factura' => 'FAC-UNICA-100',
+            'client_name' => 'OTRO CLIENTE',
+            'precio_total' => '1.160,00',
+            'idempotency_key' => 'test-dup-2',
+        ])->assertSessionHas('error');
+
+        $this->assertEquals(1, Billing::count());
+        $this->assertEquals('DISPONIBLE', $motor2->fresh()->status);
+
+        // 4. Doble anulación no debe generar doble ReverseBill
+        $bill = Billing::first();
+        $this->actingAs($this->superUser)->post(route('billing.returnSubmit', $bill->id), [
+            'return_type' => 'TOTAL',
+            'numero_nota_credito' => 'NC-100',
+        ])->assertRedirect(route('billing'));
+
+        $this->assertEquals('ANULADA', $bill->fresh()->status);
+        $this->assertEquals(1, \App\Models\ReverseBill::count());
+
+        $this->actingAs($this->superUser)->post(route('billing.returnSubmit', $bill->id), [
+            'return_type' => 'TOTAL',
+            'numero_nota_credito' => 'NC-100-DUP',
+        ])->assertSessionHas('error');
+
+        $this->assertEquals(1, \App\Models\ReverseBill::count());
+    }
+
+    public function test_global_search_and_client_lookup_endpoints(): void
+    {
+        $container = Container::create([
+            'cod' => 'CONT-XYZ',
+            'expediente' => 'EXP-XYZ',
+        ]);
+
+        $item = Inventario::create([
+            'tipo' => 'MOTOR COMPLETO',
+            'origen' => 'IMPORTADO',
+            'marca' => 'WEICHAI',
+            'modelo' => 'WP12-XYZ',
+            'año' => '2021',
+            'codInv' => '7788',
+            'status' => 'DISPONIBLE',
+            'container_id' => $container->id,
+            'price' => '1000.00',
+        ]);
+
+        Billing::create([
+            'fecha' => now()->format('Y-m-d'),
+            'hora' => '10:00',
+            'partida_id' => $item->id,
+            'numero_factura' => 'FAC-XYZ-77',
+            'client_name' => 'TRANSPORTE XYZ C.A.',
+            'client_cedula' => 'J-99887766-1',
+            'client_phone' => '0412-9998877',
+            'status' => 'ACTIVA',
+            'precio_total' => '5.000,00',
+        ]);
+
+        $searchRes = $this->actingAs($this->superUser)->getJson(route('api.global_search', ['q' => 'XYZ']));
+        $searchRes->assertStatus(200);
+        $this->assertCount(1, $searchRes->json('items'));
+        $this->assertCount(1, $searchRes->json('billings'));
+        $this->assertCount(1, $searchRes->json('containers'));
+
+        $clientRes = $this->actingAs($this->superUser)->getJson(route('api.clients.lookup', ['q' => '998877']));
+        $clientRes->assertStatus(200);
+        $clientRes->assertJsonPath('0.client_name', 'TRANSPORTE XYZ C.A.');
+        $clientRes->assertJsonPath('0.client_phone', '0412-9998877');
+    }
+
+    public function test_daily_close_aggregates_active_and_annulled_bills_accurately(): void
+    {
+        $today = now()->format('Y-m-d');
+        $motor = Inventario::create([
+            'tipo' => 'MOTOR COMPLETO',
+            'origen' => 'NACIONAL',
+            'marca' => 'TOYOTA',
+            'modelo' => '1GR',
+            'año' => '2016',
+            'codInv' => '8100',
+            'status' => 'VENDIDO',
+            'price' => '500.00',
+        ]);
+
+        Billing::create([
+            'fecha' => $today,
+            'hora' => '10:30',
+            'partida_id' => $motor->id,
+            'numero_factura' => 'FAC-DC-1',
+            'client_name' => 'CLIENTE ACTIVO',
+            'client_cedula' => 'V-11111111',
+            'big' => '10.000,00',
+            'iva' => '1.600,00',
+            'precio_total' => '11.600,00',
+            'value_divisa' => '100.0000',
+            'divisa' => '116.00',
+            'status' => 'ACTIVA',
+        ]);
+
+        Billing::create([
+            'fecha' => $today,
+            'hora' => '11:00',
+            'partida_id' => $motor->id,
+            'numero_factura' => 'FAC-DC-2',
+            'client_name' => 'CLIENTE ANULADO',
+            'client_cedula' => 'V-22222222',
+            'big' => '5.000,00',
+            'iva' => '800,00',
+            'precio_total' => '5.800,00',
+            'value_divisa' => '100.0000',
+            'status' => 'ANULADA',
+        ]);
+
+        $response = $this->actingAs($this->superUser)->get(route('billing.daily_close', ['date' => $today]));
+        $response->assertStatus(200);
+        $response->assertInertia(fn ($page) => $page
+            ->component('Bill/DailyClose')
+            ->where('summary.active_count', 1)
+            ->where('summary.annulled_count', 1)
+            ->where('summary.big_bs', 10000)
+            ->where('summary.iva_bs', 1600)
+            ->where('summary.total_bs', 11600)
+            ->has('bills', 2)
+        );
+    }
+
+    public function test_inventario_show_includes_chronological_kardex_timeline_and_delayed_outflow_alert(): void
+    {
+        $motor = Inventario::create([
+            'tipo' => 'MOTOR COMPLETO',
+            'origen' => 'NACIONAL',
+            'marca' => 'ISUZU',
+            'modelo' => '4HK1',
+            'año' => '2018',
+            'codInv' => '8200',
+            'status' => 'EN TALLER',
+            'price' => '700.00',
+        ]);
+
+        $maint = Maintenance::create([
+            'fecha' => now()->subDays(6)->format('Y-m-d'),
+            'descripcion' => 'Ajuste completo',
+            'tipo' => 'CORRECTIVO',
+            'status' => 'EN PROCESO',
+            'partida_id' => $motor->id,
+            'cedula_mecanico' => 123456,
+            'nombre_mecanico' => 'PEDRO',
+            'apellido_mecanico' => 'PEREZ',
+        ]);
+
+        MaintenanceItem::create([
+            'maintenance_id' => $maint->id,
+            'type' => 'SERVICIO',
+            'description' => 'Rectificación de Cigüeñal',
+            'source' => 'Rectificadora Central',
+            'status' => 'FUERA',
+            'outflow_date' => now()->subDays(5)->format('Y-m-d'),
+            'cost' => 150,
+        ]);
+
+        $showRes = $this->actingAs($this->superUser)->get(route('showInventario', $motor->id));
+        $showRes->assertStatus(200);
+        $showRes->assertInertia(fn ($page) => $page
+            ->has('timeline', 3)
+        );
+
+        $maintRes = $this->actingAs($this->superUser)->get(route('maintenance'));
+        $maintRes->assertStatus(200);
+        $maintRes->assertInertia(fn ($page) => $page
+            ->has('delayedOutflows', 1)
+            ->where('delayedOutflows.0.description', 'Rectificación de Cigüeñal')
+        );
+    }
 }

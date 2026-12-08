@@ -1,9 +1,10 @@
 <script setup>
 import AppLayout from '@/Layouts/AppLayout.vue';
+import ConfirmModal from '@/Components/ConfirmModal.vue';
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome';
 import { Link, router } from '@inertiajs/vue3';
 import MaterialsEngine from './MaterialsEngine.vue';
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { usePage } from '@inertiajs/vue3';
 
 const props = defineProps({
@@ -48,10 +49,21 @@ const mapStatus = (status) => {
     return statusMap[status] || status;
 };
 
+const showRevertModal = ref(false);
+const reverting = ref(false);
+
 const revertError = () => {
-    if (confirm('¿Está seguro de que desea revertir este mantenimiento por envío erróneo? El motor volverá a estar "VENDIDO" y la factura volverá a estar "ACTIVA".')) {
-        router.post(route('maintenance.revert_error', props.maintenance.id));
-    }
+    showRevertModal.value = true;
+};
+
+const confirmRevertError = () => {
+    reverting.value = true;
+    router.post(route('maintenance.revert_error', props.maintenance.id), {}, {
+        onFinish: () => {
+            reverting.value = false;
+            showRevertModal.value = false;
+        },
+    });
 };
 </script>
 
@@ -264,5 +276,16 @@ const revertError = () => {
                 </div>
             </div>
         </div>
+
+        <ConfirmModal
+            :show="showRevertModal"
+            title="Revertir Mantenimiento por Error"
+            message='¿Está seguro de que desea revertir este mantenimiento por envío erróneo? El motor volverá a estar "VENDIDO" y la factura volverá a estar "ACTIVA".'
+            confirm-text="Sí, revertir"
+            variant="warning"
+            :processing="reverting"
+            @confirm="confirmRevertError"
+            @cancel="showRevertModal = false"
+        />
     </AppLayout>
 </template>

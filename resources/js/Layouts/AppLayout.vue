@@ -1,6 +1,8 @@
 <script setup>
 import ApplicationMark from '@/Components/ApplicationMark.vue';
 import Banner from '@/Components/Banner.vue';
+import CommandPalette from '@/Components/CommandPalette.vue';
+import ToastContainer from '@/Components/ToastContainer.vue';
 import Dropdown from '@/Components/Dropdown.vue';
 import DropdownLink from '@/Components/DropdownLink.vue';
 import NavLink from '@/Components/NavLink.vue';
@@ -136,12 +138,24 @@ const toggleDarkMode = () => {
     }
 };
 
+const isCommandOpen = ref(false);
 let notifTimer = null;
 let removeNavListener = null;
 let scannerTimeout = null;
 let scannerBuffer = '';
 
 const onScannerKeydown = (e) => {
+    // Atajo global Ctrl+K / Cmd+K para abrir la paleta de búsqueda rápida
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        isCommandOpen.value = !isCommandOpen.value;
+        return;
+    }
+
+    if (isCommandOpen.value) {
+        return;
+    }
+
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)) {
         return;
     }
@@ -427,8 +441,21 @@ const logout = () => {
                         <span class="hidden md:inline text-[11px] font-bold">Ajuste Tasa/Utilidad</span>
                      </button>
 
+                     <!-- Global Command Palette Trigger (Ctrl+K) -->
+                     <button
+                        type="button"
+                        @click="isCommandOpen = true"
+                        aria-label="Búsqueda rápida"
+                        class="px-3 py-1.5 rounded-xl bg-gray-100 dark:bg-gray-700/60 hover:bg-indigo-50 dark:hover:bg-indigo-950 text-gray-600 dark:text-gray-300 hover:text-indigo-600 dark:hover:text-indigo-400 focus:outline-none transition-all flex items-center gap-2 text-xs font-bold border border-gray-200 dark:border-gray-600"
+                        title="Búsqueda rápida (Ctrl+K)"
+                     >
+                        <i class="fa-solid fa-magnifying-glass text-indigo-500"></i>
+                        <span class="hidden lg:inline">Buscar...</span>
+                        <kbd class="hidden lg:inline-block px-1.5 py-0.5 text-[10px] font-mono bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded">Ctrl K</kbd>
+                     </button>
+
                      <!-- Dark Mode Toggle -->
-                     <button @click="toggleDarkMode" class="p-2 rounded-lg text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 focus:outline-none transition-colors duration-200" :title="isDarkMode ? 'Cambiar a modo luz' : 'Cambiar a modo oscuro'">
+                     <button @click="toggleDarkMode" aria-label="Alternar modo oscuro" class="p-2 rounded-lg text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 focus:outline-none transition-colors duration-200" :title="isDarkMode ? 'Cambiar a modo luz' : 'Cambiar a modo oscuro'">
                         <font-awesome-icon :icon="isDarkMode ? 'fa-solid fa-sun' : 'fa-solid fa-moon'" class="w-5 h-5" />
                      </button>
 
@@ -645,5 +672,8 @@ const logout = () => {
                 </form>
             </div>
         </div>
+
+        <CommandPalette :open="isCommandOpen" @close="isCommandOpen = false" />
+        <ToastContainer />
     </div>
 </template>

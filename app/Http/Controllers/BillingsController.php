@@ -163,8 +163,12 @@ class BillingsController extends Controller
     {
         $request->validate([
             'partida_id' => 'required|integer|exists:inventarios,id',
+            'numero_factura' => 'required|string|max:100',
+            'client_name' => 'required|string|max:255',
             'warranty_months' => 'nullable|integer|min:' . Billing::MIN_WARRANTY_MONTHS . '|max:' . Billing::MAX_WARRANTY_MONTHS,
         ], [
+            'numero_factura.required' => 'Debe ingresar el número de factura antes de procesar.',
+            'client_name.required' => 'Debe ingresar el nombre del cliente antes de procesar.',
             'warranty_months.min' => 'La vigencia mínima de la póliza de garantía es de 1 mes.',
             'warranty_months.max' => 'La vigencia máxima de la póliza de garantía no puede exceder los 4 meses.',
         ]);
@@ -175,6 +179,12 @@ class BillingsController extends Controller
                 ->with('error', 'Esta venta ya fue registrada anteriormente. No se creó un registro duplicado.');
         }
 
+        $idemLock = $idempotencyKey !== '' ? Cache::lock('billing_store_lock:' . $idempotencyKey, 15) : null;
+        if ($idemLock && !$idemLock->get()) {
+            return redirect()->route('billing')
+                ->with('error', 'Esta factura ya se está procesando en este momento. Espera unos segundos y verifica el listado.');
+        }
+
         $valorD = $request->input('divisa');
 
         // Helper function to clean numeric input (unificado con CurrencyParser)
@@ -182,7 +192,23 @@ class BillingsController extends Controller
             return \App\Support\CurrencyParser::toFloat($value);
         };
 
+        try {
         $txResult = DB::transaction(function () use ($request, $valorD, $cleanNumeric) {
+            // Verificar que el número de factura no esté duplicado en otra factura ACTIVA
+            $numeroFacturaClean = trim((string) $request->input('numero_factura', ''));
+            if ($numeroFacturaClean !== '') {
+                $duplicateInvoiceNumber = Billing::active()
+                    ->where('numero_factura', $numeroFacturaClean)
+                    ->lockForUpdate()
+                    ->exists();
+                if ($duplicateInvoiceNumber) {
+                    return [
+                        'duplicate' => true,
+                        'message' => "Ya existe una factura activa con el número #{$numeroFacturaClean}. No se creó un duplicado.",
+                    ];
+                }
+            }
+
             // Bloquear fila de inventario para evitar ventas duplicadas por múltiples clics o reintentos de red
             $inventario = Inventario::where('id', $request->partida_id)->lockForUpdate()->firstOrFail();
 
@@ -318,6 +344,12 @@ class BillingsController extends Controller
                 'inventario' => $inventario,
             ];
         });
+
+        } finally {
+            if ($idemLock) {
+                $idemLock->release();
+            }
+        }
 
         if (!empty($txResult['duplicate'])) {
             return redirect()->route('billing')->with('error', $txResult['message']);
@@ -699,6 +731,12 @@ class BillingsController extends Controller
 
         $txResult = DB::transaction(function () use ($request, $id, $returnType) {
             $billing = Billing::with(['partida.container', 'secondPartida.container'])->lockForUpdate()->findOrFail($id);
+
+            // Evitar doble devolución/anulación por múltiples clics en hosting lento
+            if ($billing->status === 'ANULADA') {
+                return ['errors' => ['return_type' => 'Esta factura ya fue anulada/devuelta anteriormente. No se registró un duplicado.']];
+            }
+
             $inventario = $billing->partida_id ? Inventario::lockForUpdate()->find($billing->partida_id) : null;
             $secondInventario = $billing->second_partida_id ? Inventario::lockForUpdate()->find($billing->second_partida_id) : null;
 
@@ -829,7 +867,8 @@ class BillingsController extends Controller
         });
 
         if (!empty($txResult['errors'])) {
-            return back()->withErrors($txResult['errors']);
+            $firstMsg = is_array($txResult['errors']) ? reset($txResult['errors']) : 'Error al procesar devolución.';
+            return back()->withErrors($txResult['errors'])->with('error', $firstMsg);
         }
 
         $billing = $txResult['billing'];
@@ -1052,5 +1091,140 @@ class BillingsController extends Controller
         $pdf->setPaper('letter', 'portrait');
 
         return $pdf->stream('Garantia-' . str_pad($bill->id, 6, '0', STR_PAD_LEFT) . '.pdf');
+    }
+
+    /**
+     * Cierre Diario de Ventas: consolida facturas activas, anuladas, notas de crédito
+     * y desglose por categoría (Motor, Caja, Cámara, Autoparte) para una fecha dada.
+     */
+    public function dailyClose(Request $request)
+    {
+        $dateInput = trim((string) $request->query('date', ''));
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateInput)) {
+            $dateInput = now()->format('Y-m-d');
+        }
+
+        $bills = Billing::with(['partida', 'secondPartida'])
+            ->where(function ($q) use ($dateInput) {
+                $q->where('fecha', 'like', $dateInput . '%')
+                  ->orWhereDate('created_at', $dateInput);
+            })
+            ->orderBy('id', 'desc')
+            ->get()
+            ->filter(function ($b) use ($dateInput) {
+                $fecha = trim((string) ($b->fecha ?? ''));
+                if ($fecha !== '') {
+                    return str_starts_with($fecha, $dateInput);
+                }
+                return $b->created_at && $b->created_at->format('Y-m-d') === $dateInput;
+            })
+            ->values();
+
+        $reverseBills = ReverseBill::whereDate('created_at', $dateInput)
+            ->orderBy('id', 'desc')
+            ->get();
+
+        $summary = [
+            'active_count' => 0,
+            'annulled_count' => 0,
+            'reverse_count' => $reverseBills->count(),
+            'big_bs' => 0.0,
+            'iva_bs' => 0.0,
+            'total_bs' => 0.0,
+            'total_usd' => 0.0,
+            'paid_bs' => 0.0,
+            'paid_usd' => 0.0,
+        ];
+
+        $categories = [
+            'MOTOR' => ['label' => 'Motores', 'count' => 0, 'total_bs' => 0.0, 'total_usd' => 0.0],
+            'CAJA' => ['label' => 'Cajas', 'count' => 0, 'total_bs' => 0.0, 'total_usd' => 0.0],
+            'CAMARA' => ['label' => 'Cámaras / Culatas', 'count' => 0, 'total_bs' => 0.0, 'total_usd' => 0.0],
+            'AUTOPARTE' => ['label' => 'Autopartes / Otros', 'count' => 0, 'total_bs' => 0.0, 'total_usd' => 0.0],
+        ];
+
+        $mappedBills = $bills->map(function ($b) use (&$summary, &$categories) {
+            $isAnulada = strtoupper((string) ($b->status ?? '')) === 'ANULADA';
+            $bigBs = \App\Support\CurrencyParser::toFloat($b->big);
+            $ivaBs = \App\Support\CurrencyParser::toFloat($b->iva);
+            $totalBs = \App\Support\CurrencyParser::toFloat($b->precio_total);
+            $paidBs = \App\Support\CurrencyParser::toFloat($b->bs);
+            $paidUsd = \App\Support\CurrencyParser::toFloat($b->divisa);
+            $rate = \App\Support\CurrencyParser::toFloat($b->value_divisa);
+            $totalUsd = $rate > 0 ? round($totalBs / $rate, 2) : $paidUsd;
+
+            $catKey = 'AUTOPARTE';
+            $partida = $b->partida;
+            if ($b->is_pair_camera || ($partida && $partida->is_camara)) {
+                $catKey = 'CAMARA';
+            } elseif ($partida && $partida->is_caja) {
+                $catKey = 'CAJA';
+            } elseif ($partida && $partida->is_motor) {
+                $catKey = 'MOTOR';
+            } else {
+                $tipo = strtoupper((string) ($b->tipo_item ?? $partida?->tipo ?? ''));
+                if (str_contains($tipo, 'CAMARA') || str_contains($tipo, 'CÁMARA') || str_contains($tipo, 'CULATA')) {
+                    $catKey = 'CAMARA';
+                } elseif (str_contains($tipo, 'CAJA')) {
+                    $catKey = 'CAJA';
+                } elseif (str_contains($tipo, 'MOTOR')) {
+                    $catKey = 'MOTOR';
+                }
+            }
+
+            if ($isAnulada) {
+                $summary['annulled_count']++;
+            } else {
+                $summary['active_count']++;
+                $summary['big_bs'] += $bigBs;
+                $summary['iva_bs'] += $ivaBs;
+                $summary['total_bs'] += $totalBs;
+                $summary['total_usd'] += $totalUsd;
+                $summary['paid_bs'] += $paidBs;
+                $summary['paid_usd'] += $paidUsd;
+
+                $categories[$catKey]['count']++;
+                $categories[$catKey]['total_bs'] += $totalBs;
+                $categories[$catKey]['total_usd'] += $totalUsd;
+            }
+
+            return [
+                'id' => $b->id,
+                'fecha' => $b->fecha,
+                'hora' => $b->hora,
+                'numero_factura' => $b->numero_factura,
+                'numero_control' => $b->numero_control,
+                'client_name' => $b->client_name,
+                'client_cedula' => $b->client_cedula,
+                'status' => $isAnulada ? 'ANULADA' : 'ACTIVA',
+                'category' => $categories[$catKey]['label'],
+                'item_label' => $partida
+                    ? trim(($partida->codInv ? "[{$partida->codInv}] " : '') . "{$partida->tipo} {$partida->marca} {$partida->modelo}")
+                    : ($b->observaciones ?: 'Ítem'),
+                'big_bs' => round($bigBs, 2),
+                'iva_bs' => round($ivaBs, 2),
+                'total_bs' => round($totalBs, 2),
+                'total_usd' => round($totalUsd, 2),
+                'rate' => round($rate, 4),
+            ];
+        })->values();
+
+        foreach (['big_bs', 'iva_bs', 'total_bs', 'total_usd', 'paid_bs', 'paid_usd'] as $k) {
+            $summary[$k] = round($summary[$k], 2);
+        }
+
+        $categoryBreakdown = array_values(array_map(function ($cat) {
+            $cat['total_bs'] = round($cat['total_bs'], 2);
+            $cat['total_usd'] = round($cat['total_usd'], 2);
+            return $cat;
+        }, $categories));
+
+        return inertia('Bill/DailyClose', [
+            'date' => $dateInput,
+            'summary' => $summary,
+            'categories' => $categoryBreakdown,
+            'bills' => $mappedBills,
+            'reverseBills' => $reverseBills,
+        ]);
     }
 }

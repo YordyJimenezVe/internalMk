@@ -3,6 +3,7 @@ import AppLayout from '@/Layouts/AppLayout.vue';
 import InputError from '@/Components/InputError.vue';
 import { useForm, usePage } from '@inertiajs/vue3';
 import { ref, watch, computed, onMounted } from 'vue';
+import { toast } from '@/utils/toast';
 
 const props = defineProps({
     inventario: Object,
@@ -73,7 +74,7 @@ const handleSerialFileChange = (e) => {
     const file = e.target.files[0];
     if (file) {
         if (file.size > 2 * 1024 * 1024) {
-            alert('La imagen no debe superar los 2MB');
+            toast.warning('La imagen no debe superar los 2MB.');
             return;
         }
         form.serial_file = file;

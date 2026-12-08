@@ -48,6 +48,23 @@ const formatSerial = (serial, imageUrl = null, tipo = '') => {
                     <i class="fa-solid fa-triangle-exclamation text-rose-500 text-lg"></i>
                     <span>{{ $page.props.flash.error }}</span>
                 </div>
+                <div v-if="$page.props.errors && Object.keys($page.props.errors).length > 0" class="mb-6 p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300 text-sm font-bold shadow-sm space-y-1">
+                    <div class="flex items-center gap-2"><i class="fa-solid fa-circle-exclamation text-rose-500"></i><span>Revisa los campos obligatorios antes de continuar:</span></div>
+                    <ul class="list-disc list-inside text-xs font-semibold pl-2">
+                        <li v-for="(msg, field) in $page.props.errors" :key="field">{{ msg }}</li>
+                    </ul>
+                </div>
+
+                <!-- Overlay de bloqueo durante el guardado para evitar múltiples clics en hosting lento -->
+                <div v-if="isSubmitting" class="fixed inset-0 z-[240] bg-gray-900/65 backdrop-blur-sm flex items-center justify-center p-4" role="status" aria-live="assertive">
+                    <div class="bg-white dark:bg-gray-800 rounded-3xl p-8 max-w-sm w-full text-center shadow-2xl border border-indigo-100 dark:border-gray-700">
+                        <i class="fa-solid fa-circle-notch fa-spin text-4xl text-indigo-500 mb-4"></i>
+                        <h3 class="text-lg font-black text-gray-800 dark:text-white uppercase tracking-tight">Procesando Factura...</h3>
+                        <p class="text-xs text-gray-500 dark:text-gray-400 mt-2 font-medium">
+                            Guardando el registro en el servidor. Por favor no cierres ni recargues esta ventana para evitar duplicados.
+                        </p>
+                    </div>
+                </div>
                 <div class="bg-white dark:bg-gray-800 overflow-hidden shadow-2xl rounded-3xl border border-gray-100 dark:border-gray-700/50 p-8">
                     <form ref="form" @submit.prevent="submitForm" class="space-y-8">
                         
@@ -242,14 +259,39 @@ const formatSerial = (serial, imageUrl = null, tipo = '') => {
                                             <option :value="4">4 meses (120 días)</option>
                                         </select>
                                     </div>
-                                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                                    <div class="relative grid grid-cols-1 lg:grid-cols-2 gap-4">
                                         <div>
                                             <label class="block text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase mb-2 ml-1" for="client_name">Nombre de Cliente</label>
-                                            <input class="appearance-none block w-full bg-gray-50 dark:bg-gray-900 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-xl py-3 px-4 focus:ring-2 focus:ring-indigo-500 transition-all font-bold" name="client_name" type="text" v-model="clientName" placeholder="EJ: JUAN PÉREZ">
+                                            <input class="appearance-none block w-full bg-gray-50 dark:bg-gray-900 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-xl py-3 px-4 focus:ring-2 focus:ring-indigo-500 transition-all font-bold" name="client_name" type="text" v-model="clientName" @input="lookupClients(clientName)" @blur="hideClientSuggestions" autocomplete="off" placeholder="EJ: JUAN PÉREZ" required>
                                         </div>
                                         <div>
                                             <label class="block text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase mb-2 ml-1" for="client_cedula">Cédula / RIF</label>
-                                            <input class="appearance-none block w-full bg-gray-50 dark:bg-gray-900 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-xl py-3 px-4 focus:ring-2 focus:ring-indigo-500 transition-all font-bold" name="client_cedula" type="text" v-model="clientCedula" placeholder="EJ: V-12345678">
+                                            <input class="appearance-none block w-full bg-gray-50 dark:bg-gray-900 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-xl py-3 px-4 focus:ring-2 focus:ring-indigo-500 transition-all font-bold" name="client_cedula" type="text" v-model="clientCedula" @input="lookupClients(clientCedula)" @blur="hideClientSuggestions" autocomplete="off" placeholder="EJ: V-12345678">
+                                        </div>
+                                        <div
+                                            v-if="showClientSuggestions && clientSuggestions.length > 0"
+                                            class="absolute left-0 right-0 top-full mt-1 z-30 bg-white dark:bg-gray-800 border border-indigo-200 dark:border-indigo-700 rounded-2xl shadow-2xl overflow-hidden max-h-56 overflow-y-auto"
+                                        >
+                                            <div class="px-3.5 py-1.5 bg-indigo-50 dark:bg-indigo-950/60 text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-300">
+                                                Clientes frecuentes encontrados
+                                            </div>
+                                            <button
+                                                v-for="(client, idx) in clientSuggestions"
+                                                :key="idx"
+                                                type="button"
+                                                @mousedown.prevent="applyClientSuggestion(client)"
+                                                class="w-full text-left px-3.5 py-2.5 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 transition-colors border-t border-gray-100 dark:border-gray-700 flex items-center justify-between gap-2"
+                                            >
+                                                <div class="min-w-0">
+                                                    <p class="text-xs font-bold text-gray-900 dark:text-white truncate">{{ client.client_name }}</p>
+                                                    <p class="text-[11px] text-gray-500 dark:text-gray-400 truncate">
+                                                        {{ client.client_cedula }} {{ client.client_phone ? '· ' + client.client_phone : '' }}
+                                                    </p>
+                                                </div>
+                                                <span class="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 font-bold">
+                                                    {{ client.purchases }}x
+                                                </span>
+                                            </button>
                                         </div>
                                     </div>
                                     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -295,7 +337,7 @@ const formatSerial = (serial, imageUrl = null, tipo = '') => {
                                     <div class="grid grid-cols-2 gap-4">
                                         <div>
                                             <label class="block text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase mb-2 ml-1 text-indigo-600 dark:text-indigo-400" for="numero_factura">Nro. de Factura</label>
-                                            <input class="appearance-none block w-full bg-white dark:bg-gray-800 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded-xl py-3 px-4 shadow-sm focus:ring-2 focus:ring-indigo-500 transition-all font-black text-sm" name="numero_factura" type="text" placeholder="0001">
+                                            <input class="appearance-none block w-full bg-white dark:bg-gray-800 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded-xl py-3 px-4 shadow-sm focus:ring-2 focus:ring-indigo-500 transition-all font-black text-sm" name="numero_factura" type="text" placeholder="0001" required>
                                         </div>
                                         <div>
                                             <label class="block text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase mb-2 ml-1" for="numero_control">Nro. de Control</label>
@@ -417,6 +459,9 @@ export default {
             clientPhone: '',
             clientAddress: '',
             clientEmail: '',
+            clientSuggestions: [],
+            showClientSuggestions: false,
+            clientLookupTimer: null,
             fecha: '',
             hora: '',
             observaciones: '',
@@ -569,6 +614,44 @@ export default {
         }
     },
     methods: {
+        lookupClients(query) {
+            clearTimeout(this.clientLookupTimer);
+            const trimmed = String(query || '').trim();
+            if (trimmed.length < 2) {
+                this.clientSuggestions = [];
+                this.showClientSuggestions = false;
+                return;
+            }
+            this.clientLookupTimer = setTimeout(async () => {
+                try {
+                    const url = typeof route === 'function' ? route('api.clients.lookup') : '/api/clients/lookup';
+                    const res = await fetch(`${url}?q=${encodeURIComponent(trimmed)}`, {
+                        headers: { Accept: 'application/json' },
+                    });
+                    if (!res.ok) return;
+                    const list = await res.json();
+                    this.clientSuggestions = Array.isArray(list) ? list : [];
+                    this.showClientSuggestions = this.clientSuggestions.length > 0;
+                } catch (e) {
+                    this.clientSuggestions = [];
+                    this.showClientSuggestions = false;
+                }
+            }, 250);
+        },
+        applyClientSuggestion(client) {
+            this.clientName = client.client_name || this.clientName;
+            this.clientCedula = client.client_cedula || this.clientCedula;
+            if (client.client_phone) this.clientPhone = client.client_phone;
+            if (client.client_address) this.clientAddress = client.client_address;
+            if (client.client_email) this.clientEmail = client.client_email;
+            this.showClientSuggestions = false;
+            this.clientSuggestions = [];
+        },
+        hideClientSuggestions() {
+            setTimeout(() => {
+                this.showClientSuggestions = false;
+            }, 180);
+        },
         submitForm() {
             if (this.isSubmitting) return;
             this.isSubmitting = true;

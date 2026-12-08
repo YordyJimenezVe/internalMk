@@ -481,6 +481,17 @@ const goBack = () => {
                         </div>
                     </div>
 
+                    <!-- Error State -->
+                    <div v-if="loadError" class="mx-6 mt-4 p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-rose-700 dark:text-rose-300 text-xs font-bold">
+                        <div class="flex items-center gap-2.5">
+                            <i class="fa-solid fa-triangle-exclamation text-rose-500 text-base"></i>
+                            <span>{{ loadError }}</span>
+                        </div>
+                        <button @click="fetchReportData" class="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold transition-colors self-start sm:self-auto">
+                            <i class="fa-solid fa-rotate-right mr-1"></i> Reintentar
+                        </button>
+                    </div>
+
                     <!-- Loading State -->
                     <div v-if="isLoading" class="p-12 text-center text-gray-500">
                         <i class="fa-solid fa-circle-notch fa-spin text-3xl text-indigo-600 mb-3"></i>
@@ -493,7 +504,7 @@ const goBack = () => {
                             <thead>
                                 <!-- Top Headers Row -->
                                 <tr class="bg-gray-100 dark:bg-gray-900/80 text-gray-700 dark:text-gray-300 font-bold uppercase tracking-wider text-[11px] border-b border-gray-200 dark:border-gray-700">
-                                    <th class="py-3 px-3 border-r border-gray-200 dark:border-gray-700 min-w-[130px]">Código</th>
+                                    <th class="sticky left-0 z-20 bg-gray-100 dark:bg-gray-900 py-3 px-3 border-r border-gray-200 dark:border-gray-700 min-w-[130px]">Código</th>
                                     <th class="py-3 px-4 border-r border-gray-200 dark:border-gray-700 min-w-[200px]">Descripción</th>
                                     <th colspan="6" class="py-3 px-3 text-center bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-r border-gray-200 dark:border-gray-700">Unidades (Físicas)</th>
                                     <th colspan="6" class="py-3 px-3 text-center bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300">Valores en Bolívares (Bs.)</th>
@@ -501,7 +512,7 @@ const goBack = () => {
 
                                 <!-- Sub-Headers Row -->
                                 <tr class="bg-gray-50 dark:bg-gray-800 text-[10px] uppercase font-bold text-gray-500 dark:text-gray-400 border-b border-gray-200 dark:border-gray-700">
-                                    <th class="py-2.5 px-3 border-r border-gray-200 dark:border-gray-700"></th>
+                                    <th class="sticky left-0 z-20 bg-gray-50 dark:bg-gray-800 py-2.5 px-3 border-r border-gray-200 dark:border-gray-700"></th>
                                     <th class="py-2.5 px-4 border-r border-gray-200 dark:border-gray-700"></th>
 
                                     <!-- Unidades Subheaders -->
@@ -554,7 +565,7 @@ const goBack = () => {
 
                                     <!-- Brand Items -->
                                     <tr v-for="(item, idx) in bGroup.items" :key="idx" class="hover:bg-gray-50/80 dark:hover:bg-gray-700/50 transition-colors align-top">
-                                        <td class="py-3 px-3 font-mono font-bold text-gray-900 dark:text-white border-r border-gray-100 dark:border-gray-700 text-center">{{ item.code }}</td>
+                                        <td class="sticky left-0 z-10 bg-white dark:bg-gray-800 py-3 px-3 font-mono font-bold text-gray-900 dark:text-white border-r border-gray-100 dark:border-gray-700 text-center">{{ item.code }}</td>
                                         <td class="py-3 px-4 font-medium text-gray-800 dark:text-gray-200 border-r border-gray-100 dark:border-gray-700">{{ item.description }}</td>
 
                                         <!-- Unidades -->

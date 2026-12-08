@@ -1,0 +1,1 @@
+import{_ as o}from"./_plugin-vue_export-helper-x3n3nnut.js";import{f as s,q as c,l as e}from"./vendor-vue-VeuPqI-A.js";const r={},t={class:"hidden sm:block"},n=e("div",{class:"py-8"},[e("div",{class:"border-t border-gray-200"})],-1),_=[n];function a(d,i){return s(),c("div",t,_)}const m=o(r,[["render",a]]);export{m as S};

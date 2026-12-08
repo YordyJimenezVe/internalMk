@@ -9,7 +9,13 @@ import { getBrandIconUrl } from '@/utils/brands';
 const props = defineProps({
   maintenances: Object,
   filters: Object,
+  delayedOutflows: {
+    type: Array,
+    default: () => [],
+  },
 });
+
+const showDelayedAlert = ref(true);
 
 const page = usePage();
 const user = computed(() => page.props.auth.user);
@@ -116,6 +122,51 @@ const getStatusLabel = (status) => {
         <div class="py-12 bg-gray-50 dark:bg-gray-900 min-h-screen transition-colors duration-300">
             <div class="max-w-7xl mx-auto sm:px-6 lg:px-8">
                 
+                <!-- Alerta de piezas con más de 3 días en rectificadora externa -->
+                <div
+                    v-if="showDelayedAlert && delayedOutflows && delayedOutflows.length > 0"
+                    class="mb-6 p-5 rounded-3xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 shadow-sm"
+                >
+                    <div class="flex items-start justify-between gap-4">
+                        <div class="flex items-start gap-3.5">
+                            <div class="h-10 w-10 rounded-2xl bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                                <i class="fa-solid fa-clock-rotate-left text-lg"></i>
+                            </div>
+                            <div class="space-y-2">
+                                <div>
+                                    <h3 class="text-sm font-black text-amber-900 dark:text-amber-200 uppercase tracking-wide">
+                                        Alerta de Rectificadora: {{ delayedOutflows.length }} {{ delayedOutflows.length === 1 ? 'pieza lleva' : 'piezas llevan' }} más de 3 días FUERA
+                                    </h3>
+                                    <p class="text-xs text-amber-800/80 dark:text-amber-300/80 font-medium">
+                                        Haz clic en cualquier registro para revisar el ticket y confirmar el retorno de la pieza.
+                                    </p>
+                                </div>
+                                <div class="flex flex-wrap gap-2">
+                                    <button
+                                        v-for="outflow in delayedOutflows.slice(0, 6)"
+                                        :key="outflow.id"
+                                        type="button"
+                                        @click="showMaintenance(outflow.maintenance_id)"
+                                        class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-gray-800 border border-amber-200 dark:border-amber-800/60 hover:border-amber-500 text-xs font-bold text-gray-800 dark:text-gray-200 shadow-sm transition-colors"
+                                    >
+                                        <span class="text-amber-600 dark:text-amber-400 font-black">{{ outflow.days_out }}d</span>
+                                        <span>{{ outflow.description }}</span>
+                                        <span class="text-[10px] text-gray-400">({{ outflow.item_label }})</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            @click="showDelayedAlert = false"
+                            class="text-amber-500 hover:text-amber-700 dark:hover:text-amber-300 transition-colors p-1"
+                            aria-label="Cerrar alerta"
+                        >
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
+                </div>
+
                 <!-- Primary Action Toolbar -->
                 <div v-if="!isReadOnly" class="mb-6 flex justify-end">
                     <button 

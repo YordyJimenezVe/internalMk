@@ -3,6 +3,7 @@ import AppLayout from '@/Layouts/AppLayout.vue';
 import { useForm, router, usePage } from '@inertiajs/vue3';
 import { computed, ref, onMounted, watch } from 'vue';
 import { parseLocaleFloat } from '@/utils/currency';
+import { toast } from '@/utils/toast';
 import axios from 'axios';
 
 const props = defineProps({
@@ -12,6 +13,10 @@ const props = defineProps({
   barcodeData: String,
   tasa_bcv: Number,
   available_cameras: {
+    type: Array,
+    default: () => [],
+  },
+  timeline: {
     type: Array,
     default: () => [],
   },
@@ -172,6 +177,73 @@ const form = useForm({
     serial: (isCamara.value || isCaja.value) ? '' : getInitialSerial(props.inventario.serial),
     observation: getDefaultDispatchDetail(),
 });
+
+// Client autocomplete (historical clients lookup)
+const clientSuggestions = ref([]);
+const showClientSuggestions = ref(false);
+let clientSearchTimer = null;
+
+const searchClients = (query) => {
+    clearTimeout(clientSearchTimer);
+    const trimmed = String(query || '').trim();
+    if (trimmed.length < 2) {
+        clientSuggestions.value = [];
+        showClientSuggestions.value = false;
+        return;
+    }
+    clientSearchTimer = setTimeout(async () => {
+        try {
+            const res = await axios.get(route('api.clients.lookup'), { params: { q: trimmed } });
+            clientSuggestions.value = Array.isArray(res.data) ? res.data : [];
+            showClientSuggestions.value = clientSuggestions.value.length > 0;
+        } catch (e) {
+            clientSuggestions.value = [];
+            showClientSuggestions.value = false;
+        }
+    }, 250);
+};
+
+const selectClientSuggestion = (client) => {
+    form.client_name = client.client_name || form.client_name;
+    form.client_cedula = client.client_cedula || form.client_cedula;
+    if (client.client_phone) form.client_phone = client.client_phone;
+    if (client.client_address) form.client_address = client.client_address;
+    if (client.client_email) form.client_email = client.client_email;
+    showClientSuggestions.value = false;
+    clientSuggestions.value = [];
+};
+
+const hideClientSuggestions = () => {
+    setTimeout(() => {
+        showClientSuggestions.value = false;
+    }, 180);
+};
+
+const timelineIcon = (type) => {
+    const map = {
+        ingreso: 'fa-solid fa-box-open',
+        taller: 'fa-solid fa-screwdriver-wrench',
+        rectificadora: 'fa-solid fa-truck-fast',
+        retorno: 'fa-solid fa-rotate-left',
+        solicitud: 'fa-solid fa-paper-plane',
+        venta: 'fa-solid fa-file-invoice-dollar',
+        anulacion: 'fa-solid fa-ban',
+    };
+    return map[type] || 'fa-solid fa-circle-dot';
+};
+
+const timelineColor = (type) => {
+    const map = {
+        ingreso: 'bg-indigo-100 text-indigo-600 dark:bg-indigo-900/40 dark:text-indigo-300',
+        taller: 'bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-300',
+        rectificadora: 'bg-orange-100 text-orange-600 dark:bg-orange-900/40 dark:text-orange-300',
+        retorno: 'bg-sky-100 text-sky-600 dark:bg-sky-900/40 dark:text-sky-300',
+        solicitud: 'bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-300',
+        venta: 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/40 dark:text-emerald-300',
+        anulacion: 'bg-rose-100 text-rose-600 dark:bg-rose-900/40 dark:text-rose-300',
+    };
+    return map[type] || 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300';
+};
 
 // Pair camera management
 const isPairCamera = ref(false);
@@ -376,7 +448,7 @@ const handleFileChange = (e) => {
     if (file) {
         // Limit to 2MB
         if (file.size > 2 * 1024 * 1024) {
-            alert('La imagen no debe superar los 2MB');
+            toast.warning('La imagen no debe superar los 2MB');
             return;
         }
         form.client_cedula_file = file;
@@ -400,7 +472,7 @@ const handleSerialFileChange = (e) => {
     if (file) {
         // Limit to 2MB
         if (file.size > 2 * 1024 * 1024) {
-            alert('La imagen no debe superar los 2MB');
+            toast.warning('La imagen no debe superar los 2MB');
             return;
         }
         form.serial_file = file;
@@ -480,7 +552,7 @@ const submitBilling = () => {
     if (form.processing) return;
 
     if (isPairCamera.value && !form.second_partida_id) {
-        alert('Has marcado la venta del par de cámaras. Por favor selecciona o busca la segunda cámara complementaria antes de enviar.');
+        toast.warning('Has marcado la venta del par de cámaras. Selecciona o busca la segunda cámara complementaria antes de enviar.');
         return;
     }
 
@@ -824,14 +896,58 @@ const submitBilling = () => {
                                         <span class="opacity-90 uppercase">Monto Estimado en Bs.:</span>
                                         <span class="text-emerald-300 text-sm font-black">Bs. {{ montoCalculadoBs }}</span>
                                     </div>
-                                    <div class="grid grid-cols-1 gap-4">
+                                    <div class="relative grid grid-cols-1 gap-4">
                                         <div>
                                             <label class="block text-xs font-bold mb-2 uppercase opacity-80">Cédula / RIF</label>
-                                            <input v-model="form.client_cedula" type="text" class="block w-full bg-white/10 border border-white/20 rounded-xl py-3 px-4 text-white placeholder-white/40 focus:ring-2 focus:ring-white outline-none" placeholder="V-12345678" required>
+                                            <input
+                                                v-model="form.client_cedula"
+                                                @input="searchClients(form.client_cedula)"
+                                                @blur="hideClientSuggestions"
+                                                type="text"
+                                                autocomplete="off"
+                                                class="block w-full bg-white/10 border border-white/20 rounded-xl py-3 px-4 text-white placeholder-white/40 focus:ring-2 focus:ring-white outline-none"
+                                                placeholder="V-12345678"
+                                                required
+                                            >
                                         </div>
                                         <div>
                                             <label class="block text-xs font-bold mb-2 uppercase opacity-80">Razón Social / Nombre</label>
-                                            <input v-model="form.client_name" type="text" class="block w-full bg-white/10 border border-white/20 rounded-xl py-3 px-4 text-white placeholder-white/40 focus:ring-2 focus:ring-white outline-none" placeholder="Nombre completo" required>
+                                            <input
+                                                v-model="form.client_name"
+                                                @input="searchClients(form.client_name)"
+                                                @blur="hideClientSuggestions"
+                                                type="text"
+                                                autocomplete="off"
+                                                class="block w-full bg-white/10 border border-white/20 rounded-xl py-3 px-4 text-white placeholder-white/40 focus:ring-2 focus:ring-white outline-none"
+                                                placeholder="Nombre completo"
+                                                required
+                                            >
+                                        </div>
+                                        <!-- Sugerencias de clientes recurrentes -->
+                                        <div
+                                            v-if="showClientSuggestions && clientSuggestions.length > 0"
+                                            class="absolute left-0 right-0 top-full mt-1 z-30 bg-slate-900 border border-indigo-400/50 rounded-2xl shadow-2xl overflow-hidden max-h-56 overflow-y-auto"
+                                        >
+                                            <div class="px-3 py-1.5 bg-indigo-950/80 text-[10px] font-black uppercase tracking-wider text-indigo-300">
+                                                Clientes frecuentes encontrados
+                                            </div>
+                                            <button
+                                                v-for="(client, idx) in clientSuggestions"
+                                                :key="idx"
+                                                type="button"
+                                                @mousedown.prevent="selectClientSuggestion(client)"
+                                                class="w-full text-left px-3.5 py-2.5 hover:bg-indigo-600/40 transition-colors border-t border-white/10 flex items-center justify-between gap-2"
+                                            >
+                                                <div class="min-w-0">
+                                                    <p class="text-xs font-bold text-white truncate">{{ client.client_name }}</p>
+                                                    <p class="text-[10px] text-indigo-200 truncate">
+                                                        {{ client.client_cedula }} {{ client.client_phone ? '· ' + client.client_phone : '' }}
+                                                    </p>
+                                                </div>
+                                                <span class="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-indigo-200 font-bold">
+                                                    {{ client.purchases }}x
+                                                </span>
+                                            </button>
                                         </div>
                                     </div>
 
@@ -1084,6 +1200,49 @@ const submitBilling = () => {
                                     </div>
                                 </div>
                              </div>
+                        </div>
+                    </div>
+
+                    <!-- Item Timeline / Kardex -->
+                    <div v-if="props.timeline && props.timeline.length > 0" class="mt-14 border-t border-gray-100 dark:border-gray-700 pt-10">
+                        <div class="flex items-center justify-between mb-6">
+                            <h3 class="text-2xl font-black text-gray-800 dark:text-white flex items-center">
+                                <i class="fa-solid fa-timeline mr-3 text-indigo-500"></i>Historial Completo (Kardex)
+                            </h3>
+                            <span class="text-xs font-bold text-gray-400 uppercase tracking-wider">
+                                {{ props.timeline.length }} {{ props.timeline.length === 1 ? 'evento' : 'eventos' }}
+                            </span>
+                        </div>
+                        <div class="relative pl-6 border-l-2 border-indigo-100 dark:border-gray-700 space-y-4">
+                            <div
+                                v-for="(ev, idx) in props.timeline"
+                                :key="idx"
+                                class="relative bg-gray-50 dark:bg-gray-900/40 rounded-2xl p-4 border border-gray-100 dark:border-gray-700/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            >
+                                <div :class="['absolute -left-[35px] top-4 h-7 w-7 rounded-full flex items-center justify-center text-xs shadow-sm border-2 border-white dark:border-gray-800', timelineColor(ev.type)]">
+                                    <i :class="timelineIcon(ev.type)"></i>
+                                </div>
+                                <div class="min-w-0">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="text-sm font-black text-gray-900 dark:text-white">{{ ev.title }}</span>
+                                        <span v-if="ev.badge" :class="['px-2 py-0.5 rounded-full text-[10px] font-black uppercase', timelineColor(ev.type)]">
+                                            {{ ev.badge }}
+                                        </span>
+                                    </div>
+                                    <p v-if="ev.subtitle" class="text-xs text-gray-600 dark:text-gray-400 mt-1">{{ ev.subtitle }}</p>
+                                </div>
+                                <div class="flex items-center gap-3 shrink-0">
+                                    <span v-if="ev.date" class="text-[11px] font-mono font-bold text-gray-400">{{ ev.date }}</span>
+                                    <a
+                                        v-if="ev.url"
+                                        :href="ev.url"
+                                        :target="ev.type === 'venta' || ev.type === 'anulacion' ? '_blank' : '_self'"
+                                        class="px-3 py-1.5 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 hover:border-indigo-500 text-xs font-bold text-indigo-600 dark:text-indigo-400 transition-colors"
+                                    >
+                                        Ver
+                                    </a>
+                                </div>
+                            </div>
                         </div>
                     </div>
 

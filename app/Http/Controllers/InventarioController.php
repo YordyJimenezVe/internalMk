@@ -344,9 +344,96 @@ class InventarioController extends Controller
             return app(\App\Http\Controllers\ScanController::class)->directToMaintenance($id);
         }
 
-        $data = Inventario::with(['container', 'maintenances', 'bill', 'billingRequests'])->findOrFail($id);
+        $data = Inventario::with([
+            'container',
+            'maintenances.items',
+            'maintenances.statusLogs',
+            'bill',
+            'secondBill',
+            'billingRequests.user',
+        ])->findOrFail($id);
         $data->append('costo_taller');
         $data->serial_image_url = $data->serial_image_path ? asset('storage/' . $data->serial_image_path) : null;
+
+        // Build chronological Kardex / Timeline from existing records (no extra tables needed)
+        $timeline = [];
+
+        $containerDesc = $data->container
+            ? "Contenedor {$data->container->cod}" . ($data->container->expediente ? " · Exp: {$data->container->expediente}" : '')
+            : ($data->expediente ? "Expediente: {$data->expediente}" : 'Registro directo');
+        $timeline[] = [
+            'date' => $data->created_at ? $data->created_at->format('Y-m-d H:i') : ($data->container?->fecha_llegada ?? ''),
+            'title' => 'Ingreso a Inventario',
+            'subtitle' => trim(($data->origen ? "{$data->origen} · " : '') . $containerDesc),
+            'type' => 'ingreso',
+            'badge' => $data->origen ?: 'INGRESO',
+            'url' => null,
+        ];
+
+        foreach ($data->maintenances as $m) {
+            $mDate = $m->fecha ?: ($m->created_at ? $m->created_at->format('Y-m-d') : '');
+            $mechanic = trim(($m->nombre_mecanico ?? '') . ' ' . ($m->apellido_mecanico ?? ''));
+            $timeline[] = [
+                'date' => (string) $mDate,
+                'title' => 'Taller: ' . ($m->tipo ?: 'Mantenimiento'),
+                'subtitle' => trim(($mechanic ? "Técnico: {$mechanic}" : 'Sin técnico asignado') . ($m->descripcion ? " · {$m->descripcion}" : '')),
+                'type' => 'taller',
+                'badge' => $m->status ?: 'TALLER',
+                'url' => route('maintenance.show', $m->id),
+            ];
+
+            foreach ($m->items as $mi) {
+                if (!empty($mi->outflow_date)) {
+                    $timeline[] = [
+                        'date' => (string) $mi->outflow_date,
+                        'title' => 'Salida a Rectificadora: ' . ($mi->description ?: 'Pieza'),
+                        'subtitle' => trim(($mi->source ? "Destino: {$mi->source}" : 'Taller externo') . ($mi->notes ? " · {$mi->notes}" : '')),
+                        'type' => 'rectificadora',
+                        'badge' => $mi->status ?: 'FUERA',
+                        'url' => route('maintenance.show', $m->id),
+                    ];
+                }
+                if (!empty($mi->return_date)) {
+                    $timeline[] = [
+                        'date' => (string) $mi->return_date,
+                        'title' => 'Retorno de Rectificadora: ' . ($mi->description ?: 'Pieza'),
+                        'subtitle' => $mi->source ? "Recibido de {$mi->source}" : 'Pieza reingresada al taller',
+                        'type' => 'retorno',
+                        'badge' => 'RETORNADO',
+                        'url' => route('maintenance.show', $m->id),
+                    ];
+                }
+            }
+        }
+
+        foreach ($data->billingRequests as $req) {
+            $timeline[] = [
+                'date' => $req->created_at ? $req->created_at->format('Y-m-d H:i') : '',
+                'title' => "Solicitud de Facturación #{$req->id}",
+                'subtitle' => trim("Cliente: " . ($req->client_name ?: 'N/A') . ($req->client_cedula ? " ({$req->client_cedula})" : '') . ($req->user ? " · Asesor: {$req->user->name}" : '')),
+                'type' => 'solicitud',
+                'badge' => strtoupper((string) ($req->status ?: 'PENDING')),
+                'url' => null,
+            ];
+        }
+
+        $allBills = $data->bill->merge($data->secondBill)->unique('id');
+        foreach ($allBills as $b) {
+            $isAnulada = strtoupper((string) $b->status) === 'ANULADA';
+            $bDate = trim((string) ($b->fecha ?: ($b->created_at ? $b->created_at->format('Y-m-d') : '')) . ' ' . (string) ($b->hora ?? ''));
+            $timeline[] = [
+                'date' => trim($bDate),
+                'title' => 'Factura #' . ($b->numero_factura ?: $b->id) . ($isAnulada ? ' (ANULADA)' : ''),
+                'subtitle' => trim("Cliente: " . ($b->client_name ?: 'N/A') . ($b->client_cedula ? " ({$b->client_cedula})" : '') . ($b->precio_total ? " · Total: Bs. {$b->precio_total}" : '')),
+                'type' => $isAnulada ? 'anulacion' : 'venta',
+                'badge' => $isAnulada ? 'ANULADA' : 'FACTURADA',
+                'url' => route('billing.pdf', $b->id),
+            ];
+        }
+
+        usort($timeline, function ($a, $b) {
+            return strcmp((string) ($b['date'] ?? ''), (string) ($a['date'] ?? ''));
+        });
 
         // Barcode Data (Standardized internal code)
         $containerCode = $data->container ? substr($data->container->cod, 0, 4) : 'MK';
@@ -403,6 +490,7 @@ class InventarioController extends Controller
             'barcodeData' => $barcodeData,
             'tasa_bcv' => $tasaBCV,
             'available_cameras' => $availableCameras,
+            'timeline' => array_values($timeline),
         ]);
     }
 

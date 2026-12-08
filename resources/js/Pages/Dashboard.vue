@@ -209,6 +209,16 @@ const submitUtility = () => {
 .animate-vibration {
     animation: car-vibration 0.1s linear infinite;
 }
+
+@media (prefers-reduced-motion: reduce) {
+    .animate-camaro-drive,
+    .animate-wheel-spin,
+    .animate-flicker,
+    .animate-gasoline-smoke,
+    .animate-vibration {
+        animation: none !important;
+    }
+}
 </style>
 
 <template>
@@ -229,10 +239,10 @@ const submitUtility = () => {
                 
                 <!-- Welcome Section -->
                 <div class="mb-8 p-10 bg-[#0f172a] rounded-[2rem] shadow-2xl text-white relative overflow-hidden group border border-white/5">
-                    <!-- Mesh Gradient - Decorative spotlights -->
-                    <div class="absolute top-[-20%] left-[-10%] w-[50%] h-[140%] bg-indigo-600/20 rounded-full blur-[120px] animate-pulse pointer-events-none"></div>
-                    <div class="absolute bottom-[-20%] right-[-10%] w-[50%] h-[140%] bg-purple-600/20 rounded-full blur-[120px] pointer-events-none"></div>
-                    <div class="absolute top-[20%] right-[10%] w-[30%] h-[60%] bg-blue-500/10 rounded-full blur-[100px] pointer-events-none"></div>
+                    <!-- Mesh Gradient - Decorative spotlights (GPU-friendly blur) -->
+                    <div class="absolute top-[-20%] left-[-10%] w-[50%] h-[140%] bg-indigo-600/20 rounded-full blur-3xl pointer-events-none"></div>
+                    <div class="absolute bottom-[-20%] right-[-10%] w-[50%] h-[140%] bg-purple-600/20 rounded-full blur-3xl pointer-events-none"></div>
+                    <div class="absolute top-[20%] right-[10%] w-[30%] h-[60%] bg-blue-500/10 rounded-full blur-2xl pointer-events-none"></div>
                     
                     <!-- Noise/Glass texture overlay -->
                     <div class="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(255,255,255,0.03),transparent)] pointer-events-none"></div>

@@ -85,9 +85,41 @@ class MaintenancesController extends Controller
             ->paginate(10)
             ->withQueryString();
 
+        // Alerta de piezas en rectificadora externa por más de 3 días (estatus FUERA)
+        $cutoffDate = now()->subDays(3)->format('Y-m-d');
+        $delayedOutflows = MaintenanceItem::with('maintenance.partida')
+            ->where('status', 'FUERA')
+            ->whereNotNull('outflow_date')
+            ->where('outflow_date', '<=', $cutoffDate)
+            ->orderBy('outflow_date', 'asc')
+            ->limit(25)
+            ->get()
+            ->map(function ($item) {
+                $daysOut = 0;
+                try {
+                    $daysOut = (int) \Carbon\Carbon::parse($item->outflow_date)->diffInDays(now());
+                } catch (\Throwable $e) {
+                    $daysOut = 3;
+                }
+                $partida = $item->maintenance?->partida;
+
+                return [
+                    'id' => $item->id,
+                    'maintenance_id' => $item->maintenance_id,
+                    'description' => $item->description,
+                    'source' => $item->source ?: 'Rectificadora Externa',
+                    'outflow_date' => $item->outflow_date,
+                    'days_out' => $daysOut,
+                    'codInv' => $partida?->codInv,
+                    'item_label' => $partida ? trim("{$partida->marca} {$partida->modelo}") : "Ticket #{$item->maintenance_id}",
+                ];
+            })
+            ->values();
+
         return inertia('Maintenance/Index', [
             'maintenances' => $maintenances,
             'filters' => $request->only(['search', 'sort', 'direction', 'status']),
+            'delayedOutflows' => $delayedOutflows,
         ]);
     }
 

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, onMounted, onUnmounted } from 'vue';
 import { router } from '@inertiajs/vue3';
 import { debounce } from '@/utils/debounce';
 
@@ -18,6 +18,24 @@ const props = defineProps({
 const search = ref(props.filters?.search || '');
 const currentSort = ref(props.filters?.sort || 'id');
 const currentDirection = ref(props.filters?.direction || 'desc');
+const isLoading = ref(false);
+
+let removeStartListener = null;
+let removeFinishListener = null;
+
+onMounted(() => {
+    removeStartListener = router.on('start', () => {
+        isLoading.value = true;
+    });
+    removeFinishListener = router.on('finish', () => {
+        isLoading.value = false;
+    });
+});
+
+onUnmounted(() => {
+    if (typeof removeStartListener === 'function') removeStartListener();
+    if (typeof removeFinishListener === 'function') removeFinishListener();
+});
 
 // Debounce search update
 const updateSearch = debounce((value) => {
@@ -98,8 +116,18 @@ const exportData = (type) => {
         </div>
 
         <!-- Table -->
-        <div class="overflow-x-auto">
-            <table class="w-full text-sm text-left text-gray-500 dark:text-gray-400">
+        <div class="relative overflow-x-auto">
+            <!-- Top Loading Bar (slow-hosting feedback) -->
+            <div v-if="isLoading" class="h-1 w-full bg-indigo-100 dark:bg-indigo-950 overflow-hidden">
+                <div class="h-full w-1/2 bg-indigo-600 dark:bg-indigo-400 animate-pulse rounded-r-full"></div>
+            </div>
+            <div v-if="isLoading" class="absolute inset-0 z-10 bg-white/50 dark:bg-gray-900/50 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
+                <div class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white dark:bg-gray-800 shadow-lg border border-indigo-100 dark:border-gray-700 text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                    <i class="fa-solid fa-circle-notch fa-spin"></i>
+                    <span>Cargando resultados...</span>
+                </div>
+            </div>
+            <table :class="['w-full text-sm text-left text-gray-500 dark:text-gray-400 transition-opacity duration-150', isLoading ? 'opacity-60' : 'opacity-100']">
                 <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-300">
                     <tr>
                         <th 

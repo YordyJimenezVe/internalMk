@@ -722,6 +722,13 @@ const exportPdf = () => {
                         Búsqueda profesional, filtros por fecha, tipo, monto y estado contable
                     </p>
                 </div>
+                <Link
+                    :href="route('billing.daily_close')"
+                    class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider shadow-md shadow-emerald-600/20 transition-all"
+                >
+                    <i class="fa-solid fa-cash-register"></i>
+                    <span>Cierre Diario</span>
+                </Link>
             </div>
         </template>
 
