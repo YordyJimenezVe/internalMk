@@ -21,7 +21,7 @@ class MonthlyInventoryReportController extends Controller
     public function index(Request $request)
     {
         $startMonth = (int) $request->input('start_month', $request->input('month', date('n')));
-        $endMonth = (int) $request->input('end_month', $request->input('bimonth' ? ($request->input('bimonth') * 2) : $startMonth));
+        $endMonth = (int) $request->input('end_month', $request->filled('bimonth') ? ((int) $request->input('bimonth') * 2) : $startMonth);
         if ($endMonth < $startMonth) {
             $endMonth = $startMonth;
         }
@@ -394,16 +394,16 @@ class MonthlyInventoryReportController extends Controller
         $startOfPeriod = Carbon::createFromDate($year, $startMonth, 1)->startOfMonth();
         $endOfPeriod = Carbon::createFromDate($year, $endMonth, 1)->endOfMonth();
 
-        // Tasa de Cambio BCV del día / período
-        $exchangeRateObj = ExchangeRate::where('source', 'BCV')->latest()->first();
-        $exchangeRate = $exchangeRateObj ? (float) $exchangeRateObj->rate : 1.0;
+        // Tasa de Cambio BCV del día / período (desde servicio cacheado)
+        $latestBcv = app(\App\Services\BcvRateService::class)->getLatestRate();
+        $exchangeRate = $latestBcv > 0 ? $latestBcv : 1.0;
 
         // Datos de la empresa
         $companyName = Setting::where('key', 'company_name')->value('value') ?? 'Maikel Cars, C.A.';
         $companyRif = Setting::where('key', 'company_rif')->value('value') ?? 'J-305652481';
 
-        // Obtener todos los inventarios con sus relaciones
-        $inventarios = Inventario::with(['container', 'bill', 'maintenances'])->get();
+        // Obtener todos los inventarios con facturas activas (excluyendo ANULADA e incluyendo second_partida_id)
+        $inventarios = Inventario::with(['container', 'activeBill', 'activeSecondBill', 'maintenances.items'])->get();
 
         $groupedItems = [];
         $useBaseModel = ($groupingMode === 'base');
@@ -444,28 +444,21 @@ class MonthlyInventoryReportController extends Controller
             // Código del Contenedor de origen
             $containerCode = $item->container ? ($item->container->cod ?: ($item->container->expediente ?? 'CONTAINER')) : 'S/C';
 
-            // Determinar costo / valor base en USD por unidad
+            // Determinar costo / valor base en USD por unidad (priorizando costo real antes que precio de venta)
             $costUsd = 0.0;
+            $savedRate = (float) ($item->tasa_bcv ?? ($item->container->tasa_bcv ?? 0));
+            $effectiveRate = $savedRate > 0 ? $savedRate : $exchangeRate;
+
             if ($item->costo && (float) $item->costo > 0) {
-                // Costo directo FOB / importación en USD por unidad
                 $costUsd = (float) $item->costo;
-            } elseif ($item->price_sale && (float) $item->price_sale > 0) {
-                // Precio referencial en USD si no hay costo directo
-                $costUsd = (float) $item->price_sale;
             } elseif ($item->costo_importacion_unitario && (float) $item->costo_importacion_unitario > 0) {
-                // Si solo existe costo histórico en Bs, convertirlo a USD usando la tasa de origen o la actual
                 $rawVal = (float) $item->costo_importacion_unitario;
-                $savedRate = (float) ($item->tasa_bcv ?? ($item->container->tasa_bcv ?? 0));
-                if ($savedRate > 0) {
-                    $costUsd = $rawVal / $savedRate;
-                } elseif ($exchangeRate > 0) {
-                    $costUsd = ($rawVal > 1000) ? ($rawVal / $exchangeRate) : $rawVal;
-                } else {
-                    $costUsd = $rawVal;
-                }
+                $costUsd = $effectiveRate > 0 ? ($rawVal / $effectiveRate) : $rawVal;
             } elseif ($item->price && (float) $item->price > 0) {
                 $rawPrice = (float) $item->price;
-                $costUsd = ($rawPrice > 1000 && $exchangeRate > 0) ? ($rawPrice / $exchangeRate) : $rawPrice;
+                $costUsd = $effectiveRate > 0 ? ($rawPrice / $effectiveRate) : $rawPrice;
+            } elseif ($item->price_sale && (float) $item->price_sale > 0) {
+                $costUsd = (float) $item->price_sale;
             }
             // Determinar la fecha real de ingreso / llegada
             $entryDate = null;
@@ -480,12 +473,15 @@ class MonthlyInventoryReportController extends Controller
             }
             $entryTimestamp = $entryDate ? $entryDate->timestamp : 0;
 
-            // Fechas de salida/venta
+            // Fechas de salida/venta (solo facturas ACTIVAS, incluyendo segunda cámara)
             $soldAt = null;
-            if ($item->bill && $item->bill->count() > 0) {
-                $firstBill = $item->bill->sortBy('created_at')->first();
-                if ($firstBill && $firstBill->created_at) {
-                    $soldAt = Carbon::parse($firstBill->created_at);
+            $activeBills = $item->activeBill->concat($item->activeSecondBill);
+            if ($activeBills->count() > 0) {
+                $firstBill = $activeBills->sortBy('created_at')->first();
+                if ($firstBill) {
+                    $soldAt = !empty($firstBill->fecha)
+                        ? Carbon::parse($firstBill->fecha)
+                        : ($firstBill->created_at ? Carbon::parse($firstBill->created_at) : null);
                 }
             } elseif ($item->status === 'VENDIDO') {
                 $soldAt = Carbon::parse($item->updated_at);
@@ -498,16 +494,23 @@ class MonthlyInventoryReportController extends Controller
             $isSoldBeforePeriod = $soldAt && $soldAt->lt($startOfPeriod);
             $isSoldInPeriod = $soldAt && $soldAt->gte($startOfPeriod) && $soldAt->lte($endOfPeriod);
 
-            $isAutoconsumoInPeriod = ($item->status === 'USO INTERNO' || $item->status === 'MANTENIMIENTO') 
-                && Carbon::parse($item->updated_at)->gte($startOfPeriod) 
-                && Carbon::parse($item->updated_at)->lte($endOfPeriod);
+            $isAutoconsumoStatus = in_array($item->status, ['USO INTERNO', 'MANTENIMIENTO', 'EN MANTENIMIENTO', 'EN TALLER'], true);
+            $isRetiroStatus = in_array($item->status, ['DEVUELTO', 'GARANTIA', 'GARANTÍA', 'INOPERATIVO-DESARMADO', 'DESINCORPORADO'], true);
 
-            $isRetiroInPeriod = in_array($item->status, ['DEVUELTO', 'GARANTIA', 'GARANTÍA', 'INOPERATIVO-DESARMADO'])
-                && Carbon::parse($item->updated_at)->gte($startOfPeriod)
-                && Carbon::parse($item->updated_at)->lte($endOfPeriod);
+            $updatedAt = $item->updated_at ? Carbon::parse($item->updated_at) : null;
+            $isAutoconsumoBeforePeriod = $isAutoconsumoStatus && $updatedAt && $updatedAt->lt($startOfPeriod);
+            $isRetiroBeforePeriod = $isRetiroStatus && $updatedAt && $updatedAt->lt($startOfPeriod);
 
-            // Existencia Inicial
-            $existenciaInicial = ($isCreatedBeforePeriod && !$isSoldBeforePeriod) ? 1 : 0;
+            $isAutoconsumoInPeriod = $isAutoconsumoStatus && $updatedAt
+                && $updatedAt->gte($startOfPeriod)
+                && $updatedAt->lte($endOfPeriod);
+
+            $isRetiroInPeriod = $isRetiroStatus && $updatedAt
+                && $updatedAt->gte($startOfPeriod)
+                && $updatedAt->lte($endOfPeriod);
+
+            // Existencia Inicial (excluye ítems vendidos, retirados o en autoconsumo antes del período)
+            $existenciaInicial = ($isCreatedBeforePeriod && !$isSoldBeforePeriod && !$isAutoconsumoBeforePeriod && !$isRetiroBeforePeriod) ? 1 : 0;
             $entradas = $isCreatedInPeriod ? 1 : 0;
             $salidas = $isSoldInPeriod ? 1 : 0;
             $retiros = $isRetiroInPeriod ? 1 : 0;

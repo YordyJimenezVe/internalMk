@@ -2,7 +2,8 @@
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { useForm, router, Link, usePage } from '@inertiajs/vue3';
 import { ref, reactive, computed, watch, onMounted } from 'vue';
-import { debounce } from 'lodash';
+import { debounce } from '@/utils/debounce';
+import { parseLocaleFloat, formatNumberEs } from '@/utils/currency';
 import axios from 'axios';
 
 const page = usePage();
@@ -12,6 +13,10 @@ const props = defineProps({
     filters: Object,
     totals: Object, // Backend global counts
     tasa_bcv: Number,
+    utility_percentage: {
+        type: Number,
+        default: 20,
+    },
 });
 
 const search = ref(props.filters?.search || '');
@@ -31,43 +36,51 @@ const vehicleTypes = ref({});
 const itemsList = computed(() => props.items?.data || props.items || []);
 
 const fetchVehicleTypes = async () => {
-    itemsList.value.forEach(async (item) => {
-        // If already loading or loaded, skip
-        if (vehicleTypes.value[item.id]) return;
+    const pending = itemsList.value.filter((item) => !vehicleTypes.value[item.id]);
+    if (pending.length === 0) return;
 
+    pending.forEach((item) => {
         vehicleTypes.value[item.id] = { loading: true, type: '', example: '' };
+    });
 
-        try {
-            const res = await axios.get(route('inventario.vehicle_type'), {
-                params: {
-                    marca: item.marca,
-                    modelo: item.modelo,
-                    ano: item.año
-                }
-            });
+    try {
+        const res = await axios.post(route('inventario.vehicle_types_batch'), {
+            items: pending.map((item) => ({
+                id: item.id,
+                marca: item.marca,
+                modelo: item.modelo,
+                ano: item.año,
+            })),
+        });
+        const map = res.data || {};
+        pending.forEach((item) => {
+            const info = map[item.id] || {};
             vehicleTypes.value[item.id] = {
                 loading: false,
-                type: res.data.tipo_vehiculo || 'Otro',
-                example: res.data.ejemplo || ''
+                type: info.tipo_vehiculo || 'Otro',
+                example: info.ejemplo || '',
             };
-        } catch (e) {
-            console.error(e);
+        });
+    } catch (e) {
+        console.error(e);
+        pending.forEach((item) => {
             vehicleTypes.value[item.id] = {
                 loading: false,
                 type: 'Otro',
-                example: ''
+                example: '',
             };
-        }
-    });
+        });
+    }
 };
 
 onMounted(() => {
     fetchVehicleTypes();
 });
 
-watch(itemsList, () => {
+watch(() => props.items?.data, () => {
     fetchVehicleTypes();
-}, { deep: true });
+    initForms();
+});
 
 const isZeroOrEmpty = (val) => {
     if (val === null || val === undefined || val === '') return true;
@@ -87,7 +100,9 @@ const initForms = () => {
                     ? (parseFloat(item.costo_importacion_unitario) / props.tasa_bcv).toFixed(2) 
                     : '',
                 fecha_tasa_bcv: item.fecha_tasa_bcv || page.props.temp_settings?.fecha_tasa_bcv || '',
-                utility_percent: 30,
+                utility_percent: item.porcentaje_utilidad !== null && item.porcentaje_utilidad !== undefined
+                    ? parseFloat(item.porcentaje_utilidad)
+                    : (props.utility_percentage ?? 20),
                 processing: false,
             };
         }
@@ -96,45 +111,6 @@ const initForms = () => {
 
 // Initialize immediately for setup
 initForms();
-
-watch(itemsList, () => {
-    initForms();
-}, { deep: true });
-
-const parseLocaleFloat = (val) => {
-    if (val === null || val === undefined) return NaN;
-    if (typeof val === 'number') return isNaN(val) ? NaN : val;
-    let str = val.toString().trim();
-    if (!str) return NaN;
-    
-    str = str.replace(/[^\d.,-]/g, '');
-    if (!str) return NaN;
-    
-    if (str.includes(',') && str.includes('.')) {
-        const firstComma = str.indexOf(',');
-        const firstDot = str.indexOf('.');
-        if (firstComma < firstDot) {
-            str = str.replace(/,/g, '');
-        } else {
-            str = str.replace(/\./g, '').replace(',', '.');
-        }
-    } else if (str.includes(',')) {
-        const parts = str.split(',');
-        if (parts.length > 2) {
-            str = str.replace(/,/g, '');
-        } else {
-            str = str.replace(',', '.');
-        }
-    } else if (str.includes('.')) {
-        const parts = str.split('.');
-        if (parts.length > 2) {
-            str = str.replace(/\./g, '');
-        }
-    }
-    
-    const parsed = parseFloat(str);
-    return isNaN(parsed) ? NaN : parsed;
-};
 
 const submitCost = (id) => {
     saveRow(id);
@@ -190,18 +166,16 @@ const onBsChange = (id) => {
     }
 };
 
-const formatNumberEs = (val) => {
-    const num = parseFloat(val);
-    if (isNaN(num)) return '0,00';
-    return num.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-};
-
 const getItemFinancialSummary = (id) => {
     const f = forms.value[id];
     if (!f) return { costoBs: 0, costoUsd: 0, big: 0, bigUsd: 0, iva: 0, ivaUsd: 0, total: 0, totalUsd: 0 };
+    const item = itemsList.value.find((row) => row.id === id);
     const bsVal = parseLocaleFloat(f.costo_importacion_unitario) || 0;
-    const util = parseFloat(f.utility_percent ?? 30);
-    const big = bsVal * (1 + util / 100);
+    const prorrateoBs = parseFloat(item?.prorrateo_gastos || 0) || 0;
+    const tallerBs = parseFloat(item?.costo_taller || 0) || 0;
+    const util = parseFloat(f.utility_percent ?? props.utility_percentage ?? 20);
+    const landedBs = bsVal + prorrateoBs + tallerBs;
+    const big = landedBs * (1 + util / 100);
     const iva = big * 0.16;
     const total = big * 1.16;
     const tasa = props.tasa_bcv || 1;

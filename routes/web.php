@@ -29,11 +29,13 @@ Route::middleware([
 ])->group(function () {
     Route::get('/dashboard', [\App\Http\Controllers\DashboardController::class, 'index'])->name('dashboard');
 
-    Route::post('/temp-settings/update', [\App\Http\Controllers\TempSettingsController::class, 'update'])->name('temp_settings.update');
-    Route::post('/temp-settings/reset', [\App\Http\Controllers\TempSettingsController::class, 'reset'])->name('temp_settings.reset');
+    Route::group(['middleware' => ['check_permission:manage billing']], function () {
+        Route::post('/temp-settings/update', [\App\Http\Controllers\TempSettingsController::class, 'update'])->name('temp_settings.update');
+        Route::post('/temp-settings/reset', [\App\Http\Controllers\TempSettingsController::class, 'reset'])->name('temp_settings.reset');
 
-    Route::get('/inventario/precio-pendiente', [\App\Http\Controllers\InventarioController::class, 'precioPendienteIndex'])->name('inventario.precio_pendiente');
-    Route::post('/inventario/precio-pendiente/update/{id}', [\App\Http\Controllers\InventarioController::class, 'updatePrecioPendiente'])->name('inventario.precio_pendiente.update');
+        Route::get('/inventario/precio-pendiente', [\App\Http\Controllers\InventarioController::class, 'precioPendienteIndex'])->name('inventario.precio_pendiente');
+        Route::post('/inventario/precio-pendiente/update/{id}', [\App\Http\Controllers\InventarioController::class, 'updatePrecioPendiente'])->name('inventario.precio_pendiente.update');
+    });
 
     // Containers Management
     Route::group(['middleware' => ['check_permission:manage roles']], function () {
@@ -52,6 +54,7 @@ Route::middleware([
         Route::get('/inventario/show/{id}', [\App\Http\Controllers\InventarioController::class, 'show'])->name('showInventario');
         Route::get('/inventario/print/{id}', [\App\Http\Controllers\InventarioController::class, 'printLabel'])->name('printInventario');
         Route::get('/inventario/vehicle-type', [\App\Http\Controllers\InventarioController::class, 'getVehicleType'])->name('inventario.vehicle_type');
+        Route::post('/inventario/vehicle-types/batch', [\App\Http\Controllers\InventarioController::class, 'getVehicleTypesBatch'])->name('inventario.vehicle_types_batch');
         Route::get('/autopart', 'App\Http\Controllers\AutopartsController@index')->name('autopart');
         Route::get('/camara', 'App\Http\Controllers\CamarasController@index')->name('camara');
         
@@ -117,9 +120,11 @@ Route::middleware([
     Route::post('/notifications/{id}/read', 'App\Http\Controllers\NotificationController@markAsRead')->name('notifications.read');
     
     // Panel de Administración de Notificaciones (Solo Admin)
-    Route::get('/admin/notifications', 'App\Http\Controllers\NotificationController@index')->name('admin.notifications.index');
-    Route::post('/admin/notifications/broadcast', 'App\Http\Controllers\NotificationController@sendBroadcast')->name('admin.notifications.broadcast');
-    Route::post('/admin/notifications/toggle-switch/{id}', 'App\Http\Controllers\NotificationController@toggleSetting')->name('admin.notifications.toggle_setting');
+    Route::group(['middleware' => ['check_permission:manage users']], function () {
+        Route::get('/admin/notifications', 'App\Http\Controllers\NotificationController@index')->name('admin.notifications.index');
+        Route::post('/admin/notifications/broadcast', 'App\Http\Controllers\NotificationController@sendBroadcast')->name('admin.notifications.broadcast');
+        Route::post('/admin/notifications/toggle-switch/{id}', 'App\Http\Controllers\NotificationController@toggleSetting')->name('admin.notifications.toggle_setting');
+    });
 
     // Billing Read Access
     Route::group(['middleware' => ['check_permission:view billing']], function () {
@@ -192,15 +197,6 @@ Route::middleware([
         Route::post('/roles', [\App\Http\Controllers\RolesController::class, 'store'])->name('roles.store');
         Route::put('/roles/{id}', [\App\Http\Controllers\RolesController::class, 'update'])->name('roles.update');
         Route::delete('/roles/{id}', [\App\Http\Controllers\RolesController::class, 'destroy'])->name('roles.destroy');
-    });
-    Route::get('/maintenance/item/{id}', [\App\Http\Controllers\ScanController::class, 'directToMaintenance'])->name('maintenance.item');
-
-    Route::get('/debug-me', function() {
-        return response()->json([
-            'user' => auth()->user()->only(['id', 'name', 'email', 'rol']),
-            'roles' => auth()->user()->getRoleNames(),
-            'permissions' => auth()->user()->getAllPermissions()->pluck('name'),
-        ]);
     });
 });
 

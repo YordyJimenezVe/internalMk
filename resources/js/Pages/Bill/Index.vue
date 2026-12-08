@@ -1,13 +1,8 @@
 <script setup>
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { defineProps, ref, computed, onMounted, watch } from 'vue';
-import { library } from '@fortawesome/fontawesome-svg-core';
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome';
-import { fas } from '@fortawesome/free-solid-svg-icons';
 import { router, usePage, Link } from '@inertiajs/vue3';
 import axios from 'axios';
-
-library.add(fas);
 
 const props = defineProps({
   Facturas: Array,

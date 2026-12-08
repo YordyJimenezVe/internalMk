@@ -18,8 +18,15 @@ class ImageHelper
      */
     public static function compressAndStore(UploadedFile $file, string $folder, string $disk = 'public', int $quality = 60): string
     {
+        $allowedExtensions = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
+        $allowedMimes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+
         $extension = strtolower($file->getClientOriginalExtension());
-        $mime = $file->getClientMimeType();
+        $mime = strtolower((string) ($file->getMimeType() ?: $file->getClientMimeType()));
+
+        if (!in_array($extension, $allowedExtensions, true) || !in_array($mime, $allowedMimes, true)) {
+            throw new \InvalidArgumentException('El archivo subido no es una imagen válida.');
+        }
 
         // Target name
         $fileName = uniqid() . '.jpg';

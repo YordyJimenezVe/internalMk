@@ -83,9 +83,11 @@ class Maintenance extends Model
 
     public function getCostoRealAttribute()
     {
-        $total = 0;
-        
-        $material = $this->materials()->first();
+        $total = 0.0;
+
+        $material = $this->relationLoaded('materials')
+            ? $this->materials->first()
+            : $this->materials()->first();
         if ($material) {
             $fields = [
                 'concha_biela', 'concha_bancada', 'anillos', 'empacadura_camara',
@@ -93,27 +95,40 @@ class Maintenance extends Model
                 'planos', 'valvulas', 'rectificadora', 'asientos', 'camisas', 'levas', 'pistones'
             ];
             foreach ($fields as $field) {
-                $value = str_replace(',', '.', $material->$field ?? '0');
-                $total += floatval($value);
+                $value = str_replace(',', '.', (string) ($material->$field ?? '0'));
+                $total += (float) $value;
             }
         }
 
-        $accesorios = $this->accesorios_engine()->first();
+        $accesorios = $this->relationLoaded('accesorios_engine')
+            ? $this->accesorios_engine->first()
+            : $this->accesorios_engine()->first();
         if ($accesorios) {
             $fields = ['valve_cover', 'chain_cover', 'carter', 'pescador'];
             foreach ($fields as $field) {
-                $value = str_replace(',', '.', $accesorios->$field ?? '0');
-                $total += floatval($value);
+                $value = str_replace(',', '.', (string) ($accesorios->$field ?? '0'));
+                $total += (float) $value;
             }
         }
 
-        $total += $this->items()->sum('cost');
+        if ($this->relationLoaded('items')) {
+            $total += (float) $this->items->sum('cost');
+        } else {
+            $total += (float) $this->items()->sum('cost');
+        }
 
         return $total;
     }
 
     public function getCostoBIGAttribute()
     {
+        if ($this->relationLoaded('items')) {
+            return (float) $this->items
+                ->where('document_type', 'FACTURA')
+                ->where('status', 'CONCILIADO')
+                ->sum('base_imponible');
+        }
+
         return (float) $this->items()
             ->where('document_type', 'FACTURA')
             ->where('status', 'CONCILIADO')

@@ -103,7 +103,35 @@ class Inventario extends Model
 
     public function bill()
     {
-        return $this->hasMany(Billing::class, 'partida_id'); // Assuming 'partida_id' is the foreign key
+        return $this->hasMany(Billing::class, 'partida_id');
+    }
+
+    public function activeBill()
+    {
+        return $this->hasMany(Billing::class, 'partida_id')->active();
+    }
+
+    public function secondBill()
+    {
+        return $this->hasMany(Billing::class, 'second_partida_id');
+    }
+
+    public function activeSecondBill()
+    {
+        return $this->hasMany(Billing::class, 'second_partida_id')->active();
+    }
+
+    public function scopeWithoutActiveBilling($query)
+    {
+        return $query->whereDoesntHave('activeBill')
+            ->whereDoesntHave('activeSecondBill');
+    }
+
+    public function scopeWithActiveBilling($query)
+    {
+        return $query->where(function ($q) {
+            $q->whereHas('activeBill')->orWhereHas('activeSecondBill');
+        });
     }
 
     public function maintenances()
@@ -118,28 +146,22 @@ class Inventario extends Model
 
     public function getCostoTallerAttribute()
     {
-        $total = 0;
-        foreach ($this->maintenances as $maintenance) {
-            $total += (float) $maintenance->items()
-                ->where('document_type', 'FACTURA')
-                ->sum('base_imponible');
-        }
-        return $total;
+        return app(\App\Services\PricingService::class)->resolveWorkshopCostBs($this);
     }
 
-    public function recalculatePrice()
+    public function recalculatePrice(bool $force = false)
     {
-        $costoImportacion = (float) $this->costo_importacion_unitario;
-        $costoTaller = (float) $this->getCostoTallerAttribute();
-
-        if ($this->price && (float) $this->price > 0 && !session()->has('temp_utilidad')) {
+        // Solo calcular automáticamente si aún no tiene Base Imponible asignada (o cuando se fuerza explícitamente),
+        // respetando prorrateo, costo taller conciliado y porcentaje de utilidad.
+        if (!$force && $this->price && (float) $this->price > 0) {
             return;
         }
 
-        $newPrice = $costoImportacion + $costoTaller;
-
-        $this->price = number_format($newPrice, 2, '.', '');
-        $this->saveQuietly();
+        $structure = app(\App\Services\PricingService::class)->calculateStructure($this);
+        if ($structure['calculated_big_bs'] > 0) {
+            $this->price = number_format($structure['calculated_big_bs'], 2, '.', '');
+            $this->saveQuietly();
+        }
     }
     public function getIsMotorAttribute()
     {

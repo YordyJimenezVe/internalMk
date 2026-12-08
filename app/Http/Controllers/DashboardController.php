@@ -34,11 +34,11 @@ class DashboardController extends Controller
         $currentMonth = now()->format('m');
         $currentYear = now()->format('Y');
 
-        $monthlyBillingsCount = Billing::where('status', '!=', 'ANULADA')->whereRaw('MONTH(fecha) = ? AND YEAR(fecha) = ?', [$currentMonth, $currentYear])->count();
-        $monthlyRevenue = Billing::where('status', '!=', 'ANULADA')->whereRaw('MONTH(fecha) = ? AND YEAR(fecha) = ?', [$currentMonth, $currentYear])->sum('total');
+        $monthlyBillingsCount = Billing::active()->whereRaw('MONTH(fecha) = ? AND YEAR(fecha) = ?', [$currentMonth, $currentYear])->count();
+        $monthlyRevenue = Billing::active()->whereRaw('MONTH(fecha) = ? AND YEAR(fecha) = ?', [$currentMonth, $currentYear])->sum('total');
         
-        $todayRevenue = Billing::where('status', '!=', 'ANULADA')->whereDate('fecha', today())->sum('total');
-        $todayBillingsCount = Billing::where('status', '!=', 'ANULADA')->whereDate('fecha', today())->count();
+        $todayRevenue = Billing::active()->whereDate('fecha', today())->sum('total');
+        $todayBillingsCount = Billing::active()->whereDate('fecha', today())->count();
 
         // 3. New Orders / Partidas
         $newPartidasCount = Inventario::whereDate('created_at', today())->count();
@@ -50,7 +50,7 @@ class DashboardController extends Controller
         $pendingConciliationsCount = Maintenance::where('status', 'RETORNADO')->count();
 
         // recent activity
-        $recentBillings = Billing::where('status', '!=', 'ANULADA')->with('user')->latest()->take(5)->get()->map(function ($bill) {
+        $recentBillings = Billing::active()->with('user')->latest()->take(5)->get()->map(function ($bill) {
             return [
                 'id' => $bill->id,
                 'description' => "Factura #{$bill->id} generada por {$bill->client_name}",
@@ -70,7 +70,7 @@ class DashboardController extends Controller
             || $user->hasAnyRole(['Superusuario', 'Administrador', 'SUPERUSUARIO', 'ADMINISTRADOR']);
 
         // 1. Revenue Last 6 Months (Shared by Billing and Admins)
-        $sixMonthsData = Billing::where('status', '!=', 'ANULADA')
+        $sixMonthsData = Billing::active()
             ->selectRaw('DATE_FORMAT(fecha, "%Y-%m") as month, SUM(total) as revenue')
             ->where('fecha', '>=', now()->subMonths(6)->format('Y-m-d'))
             ->groupBy('month')
@@ -84,8 +84,14 @@ class DashboardController extends Controller
 
         if ($isBilling) {
             // Invoicing Role: USD vs BS breakdown + Revenue Chart
-            $usdCount = Billing::where('status', '!=', 'ANULADA')->where('divisa', '>', 0)->count();
-            $bsCount = Billing::where('status', '!=', 'ANULADA')->where('bs', '>', 0)->where('divisa', 0)->count();
+            $usdCount = Billing::active()->where('divisa', '>', 0)->count();
+            $bsCount = Billing::active()
+                ->whereNotNull('bs')
+                ->whereNotIn('bs', ['', '0', '0,00', '0.00'])
+                ->where(function ($q) {
+                    $q->whereNull('divisa')->orWhere('divisa', 0);
+                })
+                ->count();
             
             $chartData = [
                 'revenue' => [
@@ -178,7 +184,7 @@ class DashboardController extends Controller
         $completedMaintenancesCount = Maintenance::where('status', 'TERMINADO')->count();
         $totalInventoryCount = Inventario::count();
         $availableInventoryCount = Inventario::where('status', 'DISPONIBLE')->count();
-        $inMaintenanceInventoryCount = Inventario::where('status', 'EN MANTENIMIENTO')->count();
+        $inMaintenanceInventoryCount = Inventario::whereIn('status', ['EN MANTENIMIENTO', 'EN TALLER', 'MANTENIMIENTO'])->count();
 
         return Inertia::render('Dashboard', [
             'stats' => [
@@ -211,19 +217,27 @@ class DashboardController extends Controller
         ]);
 
         $user = auth()->user();
-        $isBilling = stripos($user->rol, 'fact') !== false || $user->hasAnyRole(['Facturacion', 'Facturación']);
+        $isAuthorized = $user->hasPermissionTo('manage billing')
+            || $user->hasAnyRole(['Facturacion', 'Facturación', 'FACTURACION', 'Administrador', 'ADMINISTRADOR', 'Superusuario', 'SUPERUSUARIO'])
+            || stripos((string) $user->rol, 'fact') !== false
+            || stripos((string) $user->rol, 'super') !== false
+            || (stripos((string) $user->rol, 'admin') !== false && stripos((string) $user->rol, 'consulta') === false);
 
-        if (!$isBilling) {
+        if (!$isAuthorized) {
             return redirect()->back()->with('error', 'No autorizado para cambiar la utilidad.');
         }
 
         Setting::set('utility_percentage', $request->utility_percentage);
 
-        // Recalculate prices for all items in the inventory
-        $items = Inventario::all();
-        foreach ($items as $item) {
-            $item->recalculatePrice();
-        }
+        // Recalcular solo los ítems disponibles que todavía no tengan porcentaje individual
+        Inventario::with('maintenances.items')
+            ->where('status', '!=', 'VENDIDO')
+            ->whereNull('porcentaje_utilidad')
+            ->chunkById(200, function ($items) {
+                foreach ($items as $item) {
+                    $item->recalculatePrice(true);
+                }
+            });
 
         return redirect()->back()->with('success', 'Porcentaje de utilidad actualizado y precios recalculados.');
     }

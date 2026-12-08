@@ -3,8 +3,8 @@ import { Link } from '@inertiajs/vue3';
 
 defineProps({
     title: String,
-    value: String,
-    icon: Object, 
+    value: [String, Number],
+    icon: [String, Array, Object],
     color: String,
     trend: String,
     trendUp: Boolean,
@@ -14,7 +14,7 @@ defineProps({
 
 <template>
     <div class="bg-white dark:bg-gray-800 overflow-hidden shadow-lg rounded-xl transition-all duration-300 hover:shadow-2xl hover:scale-105 border border-gray-100 dark:border-gray-700 relative group">
-        <div class="p-6">
+        <div :class="trend ? 'p-6 pb-14' : 'p-6'">
             <div class="flex items-center">
                 <div class="p-3 rounded-full bg-opacity-20 transition-colors duration-300 flex items-center justify-center" :class="color">
                     <font-awesome-icon :icon="icon" class="h-6 w-6 transition-transform duration-300 group-hover:rotate-12" :class="color.replace('bg-', 'text-')" />

@@ -2,12 +2,8 @@
 import AppLayout from '@/Layouts/AppLayout.vue';
 import DataTable from '@/Components/DataTable.vue';
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome';
-import { library } from '@fortawesome/fontawesome-svg-core';
-import { fas } from '@fortawesome/free-solid-svg-icons';
 import { router, Link, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
-
-library.add(fas);
 
 const props = defineProps({
   maintenances: Object,

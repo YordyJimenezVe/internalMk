@@ -54,6 +54,20 @@ class UserController extends Controller
      * @param  \Illuminate\Http\Request  $request  Petición HTTP con los datos de registro.
      * @return \Illuminate\Http\RedirectResponse
      */
+    private function isSuperUser(?User $user): bool
+    {
+        if (!$user) {
+            return false;
+        }
+        return $user->hasAnyRole(['Superusuario', 'SUPERUSUARIO'])
+            || stripos((string) $user->rol, 'super') !== false;
+    }
+
+    private function isSuperRoleName(?string $roleName): bool
+    {
+        return stripos((string) $roleName, 'super') !== false;
+    }
+
     public function store(Request $request)
     {
         $request->validate([
@@ -63,10 +77,15 @@ class UserController extends Controller
             'role' => 'required|exists:roles,name',
         ]);
 
+        if ($this->isSuperRoleName($request->role) && !$this->isSuperUser(auth()->user())) {
+            return redirect()->back()->withErrors(['role' => 'Solo un Superusuario puede asignar el rol Superusuario.']);
+        }
+
         $user = User::create([
             'name' => $request->name,
             'email' => $request->email,
             'password' => Hash::make($request->password),
+            'rol' => $request->role,
         ]);
 
         $user->assignRole(Role::findByName($request->role, 'web'));
@@ -90,12 +109,19 @@ class UserController extends Controller
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:users,email,' . $user->id,
+            'password' => 'nullable|string|min:8',
             'role' => 'required|exists:roles,name',
         ]);
+
+        $actorIsSuper = $this->isSuperUser(auth()->user());
+        if (($this->isSuperUser($user) || $this->isSuperRoleName($request->role)) && !$actorIsSuper) {
+            return redirect()->back()->withErrors(['role' => 'Solo un Superusuario puede modificar cuentas o roles de Superusuario.']);
+        }
 
         $user->update([
             'name' => $request->name,
             'email' => $request->email,
+            'rol' => $request->role,
         ]);
 
         if ($request->filled('password')) {
@@ -120,6 +146,9 @@ class UserController extends Controller
         $user = User::findOrFail($id);
         if ($user->id === auth()->id()) {
             return redirect()->back()->with('error', 'No puedes eliminar tu propio usuario.');
+        }
+        if ($this->isSuperUser($user) && !$this->isSuperUser(auth()->user())) {
+            return redirect()->back()->with('error', 'Solo un Superusuario puede eliminar a otro Superusuario.');
         }
         $user->delete();
         return redirect()->back()->with('success', 'Usuario eliminado.');

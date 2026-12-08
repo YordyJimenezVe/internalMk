@@ -127,13 +127,13 @@ class InventarioController extends Controller
             $inventarios->whereRaw('LOWER(modelo) LIKE ?', ['%' . strtolower(trim($modelFilter)) . '%']);
         }
 
-        // Apply Status Filter
+        // Apply Status Filter (excluyendo facturas ANULADA y contemplando second_partida_id)
         if ($statusFilter === 'DISPONIBLE') {
-            $inventarios->whereDoesntHave('bill')
+            $inventarios->withoutActiveBilling()
                 ->whereIn('status', ['DISPONIBLE', 'DEVUELTO']);
         } elseif ($statusFilter === 'VENDIDO') {
             $inventarios->where(function ($q) {
-                $q->has('bill')->orWhere('status', 'VENDIDO');
+                $q->withActiveBilling()->orWhere('status', 'VENDIDO');
             });
         } elseif ($statusFilter === 'GARANTIA') {
             $inventarios->whereIn('status', ['GARANTIA', 'GARANTÍA']);
@@ -143,6 +143,8 @@ class InventarioController extends Controller
             $inventarios->where('status', 'INOPERATIVO-DESARMADO');
         } elseif ($statusFilter === 'USO INTERNO') {
             $inventarios->where('status', 'USO INTERNO');
+        } elseif ($statusFilter === 'DESINCORPORADO') {
+            $inventarios->where('status', 'DESINCORPORADO');
         }
         // If 'ALL', we don't filter by billing/status, just show everything.
 
@@ -198,7 +200,7 @@ class InventarioController extends Controller
 
         // Sorting
         $sort = $request->input('sort', 'created_at');
-        $direction = $request->input('direction', 'desc');
+        $direction = strtolower((string) $request->input('direction', 'desc')) === 'asc' ? 'asc' : 'desc';
         
         if ($sort === 'container.cod') {
             $inventarios->select('inventarios.*')
@@ -239,12 +241,11 @@ class InventarioController extends Controller
             ->orderBy('id', 'desc')
             ->get();
 
-        $response = $inventarios->paginate(15)->appends($request->query());
+        $response = $inventarios->with('maintenances.items')->paginate(15)->appends($request->query());
 
         return inertia('Inventario/Index', [
             'partidas' => $response,
             'Inventarios' => $response,
-            'rows' => $response,
             "filters" => [
                 'search' => $searchRaw,
                 'status' => $statusFilter,
@@ -284,7 +285,7 @@ class InventarioController extends Controller
     public function store(\App\Http\Requests\StoreInventarioRequest $request)
     {
         $inventario = new Inventario();
-        $data = $request->all();
+        $data = $request->validated();
 
         // 1. Auto-generate codInv for IMPORTADO items if not provided
         if ($request->origen === 'IMPORTADO' && empty($request->codInv)) {
@@ -365,6 +366,7 @@ class InventarioController extends Controller
 
         $latestRate = \App\Models\ExchangeRate::where('source', 'BCV')->latest()->first();
         $officialTasa = $latestRate ? (float) $latestRate->rate : 0;
+        $tempTasa = session('temp_tasa_bcv');
         $itemTasa = ($data->tasa_bcv && (float)$data->tasa_bcv > 0) ? (float) $data->tasa_bcv : null;
         $containerTasa = ($data->container && $data->container->tasa_bcv > 0) ? (float) $data->container->tasa_bcv : null;
         $tasaBCV = $itemTasa ?? ($containerTasa ?? ($tempTasa ? (float) $tempTasa : $officialTasa));
@@ -487,14 +489,6 @@ class InventarioController extends Controller
         }
 
         $inventario->update($data);
-
-        if (!empty($data['tasa_bcv']) && (float) $data['tasa_bcv'] > 0) {
-            if ($inventario->container_id) {
-                \App\Models\Container::where('id', $inventario->container_id)->update([
-                    'tasa_bcv' => $data['tasa_bcv']
-                ]);
-            }
-        }
 
         $this->syncZeroBillingsForPartida($inventario->id);
 
@@ -713,11 +707,14 @@ class InventarioController extends Controller
                         if ($startPrefix === $endPrefix) {
                             $padLength = strlen($startMatches[2]);
                             $step = ($startNum <= $endNum) ? 1 : -1;
+                            $maxRangeItems = 500;
+                            $countInRange = 0;
 
                             for ($i = $startNum; ; $i += $step) {
                                 $numStr = str_pad($i, $padLength, '0', STR_PAD_LEFT);
                                 $itemNumbers[] = $startPrefix . $numStr;
-                                if ($i == $endNum) {
+                                $countInRange++;
+                                if ($i == $endNum || $countInRange >= $maxRangeItems) {
                                     break;
                                 }
                             }
@@ -1017,42 +1014,10 @@ class InventarioController extends Controller
         ]);
 
         $item = Inventario::findOrFail($id);
-        
-        $cleanCost = $request->costo_importacion_unitario;
-        if (is_string($cleanCost)) {
-            $cleanCost = str_ireplace(['$', 'bs.', 'bs', ' '], '', $cleanCost);
-            if (strpos($cleanCost, '.') !== false && strpos($cleanCost, ',') !== false) {
-                $lastDot = strrpos($cleanCost, '.');
-                $lastComma = strrpos($cleanCost, ',');
-                if ($lastDot > $lastComma) {
-                    $cleanCost = str_replace(',', '', $cleanCost);
-                } else {
-                    $cleanCost = str_replace('.', '', $cleanCost);
-                    $cleanCost = str_replace(',', '.', $cleanCost);
-                }
-            } else {
-                if (strpos($cleanCost, ',') !== false) {
-                    if (preg_match('/,\d{2}$/', $cleanCost)) {
-                        $cleanCost = str_replace(',', '.', $cleanCost);
-                    } else {
-                        $cleanCost = str_replace(',', '', $cleanCost);
-                    }
-                }
-                if (strpos($cleanCost, '.') !== false) {
-                    if (substr_count($cleanCost, '.') > 1) {
-                        $cleanCost = str_replace('.', '', $cleanCost);
-                    } else {
-                        if (preg_match('/\.\d{2}$/', $cleanCost)) {
-                            // Keep single dot as decimal separator
-                        } else {
-                            $cleanCost = str_replace('.', '', $cleanCost);
-                        }
-                    }
-                }
-            }
-        }
 
-        $item->costo_importacion_unitario = (float) $cleanCost;
+        $cleanCost = \App\Support\CurrencyParser::toFloat($request->costo_importacion_unitario);
+
+        $item->costo_importacion_unitario = $cleanCost;
         if ($request->has('prorrateo_gastos')) {
             $item->prorrateo_gastos = (float) $request->prorrateo_gastos;
         }
@@ -1084,7 +1049,10 @@ class InventarioController extends Controller
      */
     private function syncZeroBillingsForPartida($partidaId)
     {
-        $billings = \App\Models\Billing::where('partida_id', $partidaId)->get();
+        $billings = \App\Models\Billing::active()->where('partida_id', $partidaId)->get();
+        $pricingService = app(\App\Services\PricingService::class);
+        $officialRate = app(\App\Services\BcvRateService::class)->getLatestRate();
+
         foreach ($billings as $bill) {
             $rawTotal = trim((string) ($bill->precio_total ?? ''));
             $isZero = empty($rawTotal) || $rawTotal === '0' || $rawTotal === '0,00' || $rawTotal === '0.00';
@@ -1093,19 +1061,9 @@ class InventarioController extends Controller
                 $partida = $bill->partida;
                 if (!$partida) continue;
 
-                $baseCosto = (float) ($partida->costo_importacion_unitario ?? $partida->costo ?? 0);
-                
-                $mantenimientosFacturables = 0;
-                if ($partida->maintenances) {
-                    foreach ($partida->maintenances as $maint) {
-                        $mantenimientosFacturables += (float) $maint->items()
-                            ->where('document_type', 'FACTURA')
-                            ->where('status', 'CONCILIADO')
-                            ->sum('base_imponible');
-                    }
-                }
+                $structure = $pricingService->calculateStructure($partida, $officialRate);
+                $correctBig = $structure['base_imponible_bs'];
 
-                $correctBig = $baseCosto + $mantenimientosFacturables;
                 if ($correctBig > 0) {
                     $bigCents = (int) round($correctBig * 100);
                     $ivaCents = (int) round($bigCents * 0.16);
@@ -1132,6 +1090,32 @@ class InventarioController extends Controller
         $result = $this->resolveVehicleTypeInfo($marca, $modelo, $anoStr);
 
         return response()->json($result);
+    }
+
+    /**
+     * Resuelve en lote los tipos de vehículo para evitar peticiones N+1 desde PrecioPendiente.
+     */
+    public function getVehicleTypesBatch(Request $request)
+    {
+        $items = $request->input('items', []);
+        if (!is_array($items)) {
+            return response()->json([]);
+        }
+
+        $results = [];
+        foreach (array_slice($items, 0, 50) as $entry) {
+            $id = $entry['id'] ?? null;
+            if ($id === null) {
+                continue;
+            }
+            $results[$id] = $this->resolveVehicleTypeInfo(
+                (string) ($entry['marca'] ?? ''),
+                (string) ($entry['modelo'] ?? ''),
+                (string) ($entry['ano'] ?? '')
+            );
+        }
+
+        return response()->json($results);
     }
 
     /**
@@ -1386,8 +1370,12 @@ class InventarioController extends Controller
         $user = auth()->user();
         if ($user) {
             $hasPermission = $user->hasAnyPermission(['manage partida', 'manage billing']) 
-                || $user->hasAnyRole(['Superusuario', 'Administrador', 'Inventario'])
-                || (stripos($user->rol, 'super') !== false || stripos($user->rol, 'admin') !== false && stripos($user->rol, 'consulta') === false || stripos($user->rol, 'inventario') !== false);
+                || $user->hasAnyRole(['Superusuario', 'SUPERUSUARIO', 'Administrador', 'ADMINISTRADOR', 'Inventario'])
+                || (
+                    stripos((string) $user->rol, 'super') !== false
+                    || (stripos((string) $user->rol, 'admin') !== false && stripos((string) $user->rol, 'consulta') === false)
+                    || stripos((string) $user->rol, 'inventario') !== false
+                );
             if (!$hasPermission) {
                 abort(403, 'No autorizado.');
             }

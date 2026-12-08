@@ -181,7 +181,7 @@ const assignPermission = () => {
                                         </div>
                                     </td>
                                     <td class="px-8 py-6 whitespace-nowrap text-right">
-                                        <div class="flex justify-end gap-3 opacity-0 group-hover:opacity-100 transition-opacity">
+                                        <div class="flex justify-end gap-3 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity">
                                             <button @click="openEditModal(user)" class="h-9 w-9 flex items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white dark:hover:bg-blue-600 transition-all transform active:scale-90" title="Editar Usuario">
                                                 <i class="fa-solid fa-pen-to-square"></i>
                                             </button>
@@ -233,6 +233,7 @@ const assignPermission = () => {
                                         <input v-if="isCreateModalOpen" v-model="form.name" type="text" class="block w-full bg-gray-50 dark:bg-gray-900/50 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-2xl py-3.5 pl-12 pr-4 focus:ring-2 focus:ring-indigo-500 transition-all font-bold outline-none" placeholder="Juan Pérez">
                                         <input v-else v-model="updateForm.name" type="text" class="block w-full bg-gray-50 dark:bg-gray-900/50 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-2xl py-3.5 pl-12 pr-4 focus:ring-2 focus:ring-indigo-500 transition-all font-bold outline-none" placeholder="Juan Pérez">
                                     </div>
+                                    <span v-if="isCreateModalOpen ? form.errors.name : updateForm.errors.name" class="text-rose-500 text-[10px] font-bold mt-1 px-1 uppercase tracking-wider block">{{ isCreateModalOpen ? form.errors.name : updateForm.errors.name }}</span>
                                 </div>
                                 
                                 <div class="space-y-2">
@@ -242,6 +243,7 @@ const assignPermission = () => {
                                         <input v-if="isCreateModalOpen" v-model="form.email" type="email" class="block w-full bg-gray-50 dark:bg-gray-900/50 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-2xl py-3.5 pl-12 pr-4 focus:ring-2 focus:ring-indigo-500 transition-all font-bold outline-none" placeholder="juan@ejemplo.com">
                                         <input v-else v-model="updateForm.email" type="email" class="block w-full bg-gray-50 dark:bg-gray-900/50 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-2xl py-3.5 pl-12 pr-4 focus:ring-2 focus:ring-indigo-500 transition-all font-bold outline-none" placeholder="juan@ejemplo.com">
                                     </div>
+                                    <span v-if="isCreateModalOpen ? form.errors.email : updateForm.errors.email" class="text-rose-500 text-[10px] font-bold mt-1 px-1 uppercase tracking-wider block">{{ isCreateModalOpen ? form.errors.email : updateForm.errors.email }}</span>
                                 </div>
 
                                 <div class="space-y-2">
@@ -251,7 +253,7 @@ const assignPermission = () => {
                                         <input v-if="isCreateModalOpen" v-model="form.password" type="password" class="block w-full bg-gray-50 dark:bg-gray-900/50 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-2xl py-3.5 pl-12 pr-4 focus:ring-2 focus:ring-indigo-500 transition-all font-bold outline-none" placeholder="••••••••">
                                         <input v-else v-model="updateForm.password" type="password" class="block w-full bg-gray-50 dark:bg-gray-900/50 text-gray-700 dark:text-white border border-gray-100 dark:border-gray-700 rounded-2xl py-3.5 pl-12 pr-4 focus:ring-2 focus:ring-indigo-500 transition-all font-bold outline-none" placeholder="••••••••">
                                     </div>
-                                    <span v-if="isCreateModalOpen && form.errors.password" class="text-rose-500 text-[10px] font-bold mt-1 px-1 uppercase tracking-wider">{{ form.errors.password }}</span>
+                                    <span v-if="isCreateModalOpen ? form.errors.password : updateForm.errors.password" class="text-rose-500 text-[10px] font-bold mt-1 px-1 uppercase tracking-wider block">{{ isCreateModalOpen ? form.errors.password : updateForm.errors.password }}</span>
                                 </div>
 
                                 <div class="space-y-2">
@@ -267,6 +269,7 @@ const assignPermission = () => {
                                             <option v-for="role in roles" :key="role.id" :value="role.name">{{ role.name.toUpperCase() }}</option>
                                         </select>
                                     </div>
+                                    <span v-if="isCreateModalOpen ? form.errors.role : updateForm.errors.role" class="text-rose-500 text-[10px] font-bold mt-1 px-1 uppercase tracking-wider block">{{ isCreateModalOpen ? form.errors.role : updateForm.errors.role }}</span>
                                 </div>
                             </div>
                         </div>
@@ -373,4 +376,3 @@ const assignPermission = () => {
 
     </AppLayout>
 </template>
-// Force rebuild

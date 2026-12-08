@@ -58,13 +58,13 @@ class PartidasExports implements FromView, WithEvents, ShouldAutoSize, WithColum
             );
         // ->leftJoin('billings', 'inventarios.id', '=', 'billings.partida_id');
 
-        // Filter Logic
+        // Filter Logic (excluyendo facturas ANULADA y considerando second_partida_id)
         if ($this->status === 'DISPONIBLE') {
             $query->where('status', '!=', 'VENDIDO')
-                ->whereDoesntHave('bill');
+                ->withoutActiveBilling();
         } elseif ($this->status === 'VENDIDO') {
             $query->where(function ($q) {
-                $q->where('status', 'VENDIDO')->orHas('bill');
+                $q->where('status', 'VENDIDO')->orWhere(fn ($sub) => $sub->withActiveBilling());
             });
         } elseif ($this->status === 'GARANTIA') {
             $query->whereIn('status', ['GARANTIA', 'GARANTÍA']);
@@ -79,7 +79,7 @@ class PartidasExports implements FromView, WithEvents, ShouldAutoSize, WithColum
         // Date Logic (Created At vs Sold Date)
         if ($this->startDate && $this->endDate) {
             if ($this->status === 'VENDIDO') {
-                $query->whereHas('bill', function ($q) {
+                $query->whereHas('activeBill', function ($q) {
                     $q->whereBetween('fecha', [$this->startDate, $this->endDate]);
                 });
             } else {

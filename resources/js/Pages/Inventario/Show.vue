@@ -2,6 +2,7 @@
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { useForm, router, usePage } from '@inertiajs/vue3';
 import { computed, ref, onMounted, watch } from 'vue';
+import { parseLocaleFloat } from '@/utils/currency';
 import axios from 'axios';
 
 const props = defineProps({
@@ -494,7 +495,10 @@ const submitBilling = () => {
         client_address: data.client_address ? data.client_address.toUpperCase() : '',
         serial: data.serial ? data.serial.toUpperCase() : '',
         observation: data.observation ? data.observation.toUpperCase() : '',
-        price: data.price ? data.price.toString().replace(/\./g, '').replace(',', '.') : ''
+        price: (() => {
+            const parsed = parseLocaleFloat(data.price);
+            return !isNaN(parsed) ? parsed.toFixed(2) : '';
+        })()
     })).post(route('billing.requests.store'), {
         preserveScroll: true,
         forceFormData: true,

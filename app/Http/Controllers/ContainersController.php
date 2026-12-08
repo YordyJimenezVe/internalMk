@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use App\Models\Container;
 
 /**
@@ -61,7 +62,7 @@ class ContainersController extends Controller
             }
         }
         $sort = $request->input('sort', 'created_at');
-        $direction = $request->input('direction', 'desc');
+        $direction = strtolower((string) $request->input('direction', 'desc')) === 'asc' ? 'asc' : 'desc';
 
         $containers = Container::query()
             ->withCount([
@@ -145,60 +146,35 @@ class ContainersController extends Controller
      */
     public function store(Request $request)
     {
-        $container = new Container();
-        $container->fill($request->all());
-        $container->save();
+        $validated = $request->validate([
+            'cod' => 'required|string|max:255',
+            'expediente' => 'nullable|string|max:255',
+            'fecha' => 'nullable|date',
+            'hora' => 'nullable|string|max:50',
+            'motores' => 'nullable|integer|min:0',
+            'cajas' => 'nullable|integer|min:0',
+            'camaras' => 'nullable|integer|min:0',
+            'accesorios' => 'nullable|integer|min:0',
+            'costo_importacion_general' => 'nullable|numeric|min:0',
+            'tasa_bcv' => 'nullable|numeric|min:0',
+            'prorrateo_gastos' => 'nullable|numeric|min:0',
+            'porcentaje_utilidad' => 'nullable|numeric|min:0|max:500',
+            'aplicar_costos' => 'nullable|boolean',
+        ]);
 
-        if ($container->expediente) {
-            $items = \App\Models\Inventario::where('expediente', $container->expediente)->get();
-            if ($items->count() > 0) {
-                $rate = ($container->tasa_bcv !== null && (float) $container->tasa_bcv > 0) ? (float) $container->tasa_bcv : null;
-                $prorrateo = $container->prorrateo_gastos !== null ? (float) $container->prorrateo_gastos : null;
-                $utilidad = $container->porcentaje_utilidad !== null ? (float) $container->porcentaje_utilidad : null;
+        DB::transaction(function () use ($validated) {
+            $container = new Container();
+            $container->fill($validated);
+            $container->save();
 
-                foreach ($items as $item) {
-                    $updateData = [
-                        'container_id' => $container->id,
-                        'expediente' => $container->expediente,
-                    ];
-                    $isCamara = str_contains(strtolower($item->tipo), 'cámara') || str_contains(strtolower($item->tipo), 'camara') || (bool) ($item->is_camara ?? false);
-                    $isCaja = str_contains(strtolower($item->tipo), 'caja') || (bool) ($item->is_caja ?? false);
-                    if ($prorrateo !== null && !$isCamara && !$isCaja) $updateData['prorrateo_gastos'] = $prorrateo;
-                    if ($utilidad !== null) $updateData['porcentaje_utilidad'] = $utilidad;
-                    if ($container->fecha) $updateData['fecha_tasa_bcv'] = $container->fecha;
-                    if ($rate && $rate > 0) $updateData['tasa_bcv'] = $rate;
-
-                    $itemProrrateo = isset($updateData['prorrateo_gastos']) ? $updateData['prorrateo_gastos'] : (float) ($item->prorrateo_gastos ?? 0);
-                    $itemUtilidad = isset($updateData['porcentaje_utilidad']) ? $updateData['porcentaje_utilidad'] : (float) ($item->porcentaje_utilidad ?? 20);
-                    $costoBs = (float) ($item->costo_importacion_unitario ?? 0);
-                    $costoUsd = (float) ($item->costo ?? 0);
-
-                    if ($rate && $rate > 0) {
-                        if ($costoBs > 0) {
-                            $costoUsd = round($costoBs / $rate, 2);
-                            $updateData['costo'] = $costoUsd;
-                        } elseif ($costoUsd > 0) {
-                            $costoBs = round($costoUsd * $rate, 2);
-                            $updateData['costo_importacion_unitario'] = $costoBs;
-                        }
-                    }
-
-                    if ($costoBs > 0) {
-                        $costoTaller = (float) ($item->costo_taller ?? 0);
-                        $landedBs = $costoBs + $itemProrrateo + $costoTaller;
-                        $baseImponibleBs = round($landedBs * (1 + ($itemUtilidad / 100)), 2);
-                        $updateData['price'] = $baseImponibleBs;
-
-                        if ($rate && $rate > 0) {
-                            $precioConIvaBs = $baseImponibleBs * 1.16;
-                            $updateData['price_sale'] = round($precioConIvaBs / $rate, 2);
-                        }
-                    }
-
-                    \App\Models\Inventario::where('id', $item->id)->update($updateData);
-                }
+            if ($container->expediente) {
+                $items = \App\Models\Inventario::with('maintenances.items')
+                    ->where('expediente', $container->expediente)
+                    ->whereNull('container_id')
+                    ->get();
+                $this->propagateCostsToItems($container, $items);
             }
-        }
+        });
 
         return redirect()->route('container');
     }
@@ -249,10 +225,31 @@ class ContainersController extends Controller
             }
         }
 
-        // Financials
-        $totalSoldPrice = $soldItems->sum('price_sale');
-        $totalCostSold = $soldItems->sum('costo') + $soldItems->sum('costo_importacion_unitario');
-        $profit = $totalSoldPrice - $totalCostSold;
+        // Financials (todo normalizado en USD para evitar mezclar USD + Bs.)
+        $latestBcvRate = (float) (\App\Models\ExchangeRate::where('source', 'BCV')->latest()->value('rate') ?? 0);
+        $containerRate = (float) ($container->tasa_bcv ?? 0);
+        $totalSoldPrice = (float) $soldItems->sum(fn ($item) => (float) ($item->price_sale ?? 0));
+        $totalCostSold = (float) $soldItems->sum(function ($item) use ($containerRate, $latestBcvRate) {
+            $rate = ((float) ($item->tasa_bcv ?? 0) > 0)
+                ? (float) $item->tasa_bcv
+                : ($containerRate > 0 ? $containerRate : $latestBcvRate);
+
+            $costoUsd = (float) ($item->costo ?? 0);
+            if ($costoUsd <= 0 && (float) ($item->costo_importacion_unitario ?? 0) > 0 && $rate > 0) {
+                $costoUsd = (float) $item->costo_importacion_unitario / $rate;
+            }
+
+            $prorrateoUsd = ($rate > 0 && (float) ($item->prorrateo_gastos ?? 0) > 0)
+                ? ((float) $item->prorrateo_gastos / $rate)
+                : 0.0;
+            $tallerUsd = ($rate > 0 && (float) $item->costo_taller > 0)
+                ? ((float) $item->costo_taller / $rate)
+                : 0.0;
+
+            return $costoUsd + $prorrateoUsd + $tallerUsd;
+        });
+        $totalCostSold = round($totalCostSold, 2);
+        $profit = round($totalSoldPrice - $totalCostSold, 2);
 
         // Percentages (relative to expected total)
         $stats = [
@@ -329,37 +326,68 @@ class ContainersController extends Controller
      */
     public function update(Request $request, int $id)
     {
-        $container = Container::findOrFail($id);
-        $container->fill($request->all());
-        $container->save();
+        $validated = $request->validate([
+            'cod' => 'required|string|max:255',
+            'expediente' => 'nullable|string|max:255',
+            'fecha' => 'nullable|date',
+            'hora' => 'nullable|string|max:50',
+            'motores' => 'nullable|integer|min:0',
+            'cajas' => 'nullable|integer|min:0',
+            'camaras' => 'nullable|integer|min:0',
+            'accesorios' => 'nullable|integer|min:0',
+            'costo_importacion_general' => 'nullable|numeric|min:0',
+            'tasa_bcv' => 'nullable|numeric|min:0',
+            'prorrateo_gastos' => 'nullable|numeric|min:0',
+            'porcentaje_utilidad' => 'nullable|numeric|min:0|max:500',
+            'aplicar_costos' => 'nullable|boolean',
+        ]);
 
-        // Propagate fecha, tasa_bcv, prorrateo_gastos, and porcentaje_utilidad to all associated inventario items
+        DB::transaction(function () use ($validated, $id) {
+            $container = Container::lockForUpdate()->findOrFail($id);
+            $container->fill($validated);
+            $container->save();
+
+            // Propagar solo a los ítems pertenecientes a este contenedor (sin reasignar otros por expediente)
+            $items = \App\Models\Inventario::with('maintenances.items')
+                ->where('container_id', $container->id)
+                ->get();
+
+            $this->propagateCostsToItems($container, $items);
+        });
+
+        return redirect()->route('container')->with('success', 'Contenedor y costos actualizados correctamente');
+    }
+
+    /**
+     * Propaga costos del contenedor a sus ítems asociados sin alterar precios de ítems ya VENDIDOS.
+     */
+    private function propagateCostsToItems(Container $container, $items): void
+    {
+        if ($items->isEmpty()) {
+            return;
+        }
+
         $rate = ($container->tasa_bcv !== null && (float) $container->tasa_bcv > 0) ? (float) $container->tasa_bcv : null;
         $prorrateo = $container->prorrateo_gastos !== null ? (float) $container->prorrateo_gastos : null;
         $utilidad = $container->porcentaje_utilidad !== null ? (float) $container->porcentaje_utilidad : null;
 
-        $query = \App\Models\Inventario::where('container_id', $container->id);
-        if ($container->expediente) {
-            $query->orWhere('expediente', $container->expediente);
-        }
-        $items = $query->get();
-
         foreach ($items as $item) {
-            $updateData = [];
+            // Proteger precios históricos de artículos ya vendidos
+            if ($item->status === 'VENDIDO') {
+                continue;
+            }
 
-            // Always synchronize container and expediente link
-            $updateData['container_id'] = $container->id;
+            $updateData = [
+                'container_id' => $container->id,
+            ];
             if ($container->expediente) {
                 $updateData['expediente'] = $container->expediente;
             }
 
-            $isCamara = str_contains(strtolower($item->tipo), 'cámara') || str_contains(strtolower($item->tipo), 'camara') || (bool) ($item->is_camara ?? false);
-            $isCaja = str_contains(strtolower($item->tipo), 'caja') || (bool) ($item->is_caja ?? false);
-            if ($prorrateo !== null) {
-                // Proteger cámaras y cajas para no sobreescribir con el prorrateo general de motores del contenedor
-                if (!$isCamara && !$isCaja) {
-                    $updateData['prorrateo_gastos'] = $prorrateo;
-                }
+            $isCamara = $item->is_camara;
+            $isCaja = $item->is_caja;
+            if ($prorrateo !== null && !$isCamara && !$isCaja) {
+                $updateData['prorrateo_gastos'] = $prorrateo;
             }
 
             if ($utilidad !== null) {
@@ -374,8 +402,12 @@ class ContainersController extends Controller
                 $updateData['tasa_bcv'] = $rate;
             }
 
-            $itemProrrateo = isset($updateData['prorrateo_gastos']) ? $updateData['prorrateo_gastos'] : (float) ($item->prorrateo_gastos ?? 0);
-            $itemUtilidad = isset($updateData['porcentaje_utilidad']) ? $updateData['porcentaje_utilidad'] : (float) ($item->porcentaje_utilidad ?? 20);
+            $itemProrrateo = array_key_exists('prorrateo_gastos', $updateData)
+                ? (float) $updateData['prorrateo_gastos']
+                : (float) ($item->prorrateo_gastos ?? 0);
+            $itemUtilidad = array_key_exists('porcentaje_utilidad', $updateData)
+                ? (float) $updateData['porcentaje_utilidad']
+                : (float) ($item->porcentaje_utilidad ?? 20);
             $costoBs = (float) ($item->costo_importacion_unitario ?? 0);
             $costoUsd = (float) ($item->costo ?? 0);
 
@@ -390,7 +422,7 @@ class ContainersController extends Controller
             }
 
             if ($costoBs > 0) {
-                $costoTaller = (float) ($item->costo_taller ?? 0);
+                $costoTaller = (float) $item->costo_taller;
                 $landedBs = $costoBs + $itemProrrateo + $costoTaller;
                 $baseImponibleBs = round($landedBs * (1 + ($itemUtilidad / 100)), 2);
                 $updateData['price'] = $baseImponibleBs;
@@ -405,8 +437,6 @@ class ContainersController extends Controller
                 \App\Models\Inventario::where('id', $item->id)->update($updateData);
             }
         }
-
-        return redirect()->route('container')->with('success', 'Contenedor y costos actualizados correctamente');
     }
 
 

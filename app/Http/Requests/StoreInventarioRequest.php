@@ -66,33 +66,9 @@ class StoreInventarioRequest extends FormRequest
         return $rules;
     }
 
-    private function cleanCurrency($value)
+    private function cleanCurrency($value, bool $allowThousandsDot = true)
     {
-        if ($value === null || $value === '') {
-            return null;
-        }
-
-        if (is_numeric($value)) {
-            return (string) $value;
-        }
-
-        $value = trim((string) $value);
-        $value = str_replace(' ', '', $value);
-
-        if (strpos($value, '.') !== false && strpos($value, ',') !== false) {
-            $lastDot = strrpos($value, '.');
-            $lastComma = strrpos($value, ',');
-            if ($lastDot > $lastComma) {
-                $value = str_replace(',', '', $value);
-            } else {
-                $value = str_replace('.', '', $value);
-                $value = str_replace(',', '.', $value);
-            }
-        } elseif (strpos($value, ',') !== false) {
-            $value = str_replace(',', '.', $value);
-        }
-
-        return is_numeric($value) ? $value : str_replace(',', '', $value);
+        return \App\Support\CurrencyParser::clean($value, $allowThousandsDot);
     }
 
     protected function prepareForValidation()
@@ -128,7 +104,7 @@ class StoreInventarioRequest extends FormRequest
             $this->merge(['porcentaje_utilidad' => $this->cleanCurrency($this->input('porcentaje_utilidad'))]);
         }
         if ($this->has('tasa_bcv')) {
-            $this->merge(['tasa_bcv' => $this->cleanCurrency($this->input('tasa_bcv'))]);
+            $this->merge(['tasa_bcv' => $this->cleanCurrency($this->input('tasa_bcv'), false)]);
         }
 
         // Default price if not provided

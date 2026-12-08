@@ -1,14 +1,10 @@
 <script setup>
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome';
-import { library } from '@fortawesome/fontawesome-svg-core';
-import { fas } from '@fortawesome/free-solid-svg-icons';
 import { Link, router } from '@inertiajs/vue3';
 import MaterialsEngine from './MaterialsEngine.vue';
 import { computed } from 'vue';
 import { usePage } from '@inertiajs/vue3';
-
-library.add(fas);
 
 const props = defineProps({
   maintenance: Object,

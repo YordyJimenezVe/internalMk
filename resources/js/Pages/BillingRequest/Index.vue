@@ -513,7 +513,7 @@ const goToCreateBilling = (id, requestId) => {
                                         </span>
                                     </td>
                                     <td v-if="!isReadOnly" class="px-8 py-6 whitespace-nowrap text-right">
-                                        <div class="flex justify-end gap-3 opacity-0 group-hover:opacity-100 transition-opacity">
+                                        <div class="flex justify-end gap-3 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity">
                                             <button 
                                                 v-if="req.inventario || req.partida"
                                                 @click="goToCreateBilling((req.inventario || req.partida).id, req.id)" 

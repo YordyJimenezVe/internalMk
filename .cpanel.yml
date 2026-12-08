@@ -2,4 +2,4 @@
 deployment:
   tasks:
     - export DEPLOYPATH=/home/maikelca/internal.maikelcars.com/
-    - /bin/cp -R * $DEPLOYPATH
+    - /bin/cp -R app bootstrap config database lang psr_stubs public resources routes artisan composer.json composer.lock $DEPLOYPATH

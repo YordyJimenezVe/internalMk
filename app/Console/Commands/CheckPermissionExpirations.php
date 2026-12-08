@@ -41,7 +41,7 @@ class CheckPermissionExpirations extends Command
                 $modelClass = Role::class;
 
             // Or if morphs stored full class name (default in Laravel)
-            $model = $record->model_type::find($record->model_id);
+            $model = class_exists($modelClass) ? $modelClass::find($record->model_id) : null;
 
             if ($model) {
                 // Check if there are other unexpired temporary entries for the same permission

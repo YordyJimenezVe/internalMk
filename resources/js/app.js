@@ -23,7 +23,11 @@ import {
     faChevronRight, faWrench, faCube, faHandHoldingDollar,
     faBoxesStacked, faScrewdriverWrench, faQrcode,
     faFileCircleExclamation, faScaleBalanced, faBell, faBullhorn,
-    faEnvelope, faHourglassHalf
+    faEnvelope, faHourglassHalf,
+    faCar, faArrowLeft, faFilePdf, faRotateLeft, faGears,
+    faCamera, faUpRightFromSquare, faPercent, faBoxOpen,
+    faCircleExclamation, faEye, faPenToSquare, faTrash,
+    faMoneyBillWave, faCheckCircle, faClock, faWarehouse
 } from '@fortawesome/free-solid-svg-icons'
 
 library.add(
@@ -33,7 +37,11 @@ library.add(
     faChevronRight, faWrench, faCube, faHandHoldingDollar,
     faBoxesStacked, faScrewdriverWrench, faQrcode,
     faFileCircleExclamation, faScaleBalanced, faBell, faBullhorn,
-    faEnvelope, faHourglassHalf
+    faEnvelope, faHourglassHalf,
+    faCar, faArrowLeft, faFilePdf, faRotateLeft, faGears,
+    faCamera, faUpRightFromSquare, faPercent, faBoxOpen,
+    faCircleExclamation, faEye, faPenToSquare, faTrash,
+    faMoneyBillWave, faCheckCircle, faClock, faWarehouse
 )
 
 const appName = import.meta.env.VITE_APP_NAME || 'Laravel';

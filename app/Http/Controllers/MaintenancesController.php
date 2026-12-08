@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use App\Models\Maintenance;
 use App\Models\Inventario;
 use App\Models\MaintenanceBill;
@@ -38,7 +39,7 @@ class MaintenancesController extends Controller
     {
         $search = $request->input('search');
         $sort = $request->input('sort', 'id');
-        $direction = $request->input('direction', 'desc');
+        $direction = strtolower((string) $request->input('direction', 'desc')) === 'asc' ? 'asc' : 'desc';
         $status = $request->input('status');
 
         $query = Maintenance::query()
@@ -80,7 +81,7 @@ class MaintenancesController extends Controller
             $query->orderBy($sortBy, $direction);
         }
 
-        $maintenances = $query->with('partida')
+        $maintenances = $query->with(['partida', 'materials', 'accesorios_engine', 'items'])
             ->paginate(10)
             ->withQueryString();
 
@@ -97,7 +98,7 @@ class MaintenancesController extends Controller
     {
         $search = $request->input('search');
         $sort = $request->input('sort', 'id');
-        $direction = $request->input('direction', 'desc');
+        $direction = strtolower((string) $request->input('direction', 'desc')) === 'asc' ? 'asc' : 'desc';
 
         $query = Maintenance::query()
             ->select('maintenances.*')
@@ -136,7 +137,7 @@ class MaintenancesController extends Controller
             $query->orderBy($sortBy, $direction);
         }
 
-        $maintenances = $query->with('partida')
+        $maintenances = $query->with(['partida', 'materials', 'accesorios_engine', 'items'])
             ->paginate(10)
             ->withQueryString();
 
@@ -193,8 +194,13 @@ class MaintenancesController extends Controller
      */
     public function store(Request $request)
     {
+        $request->validate([
+            'partida_id' => 'required|integer|exists:inventarios,id',
+            'status_photo' => 'nullable|image|mimes:jpeg,png,gif,webp|max:4096',
+        ]);
+
         $maintenance = new Maintenance();
-        $maintenance->fill($request->all());
+        $maintenance->fill($request->except(['status_photo']));
         $maintenance->save();
 
         // Auto-transition inventory status if maintenance is finished or cancelled
@@ -411,10 +417,14 @@ class MaintenancesController extends Controller
             // Require descriptive image for warranty maintenance status changes
             if (strtoupper($maintenance->tipo) === 'GARANTÍA' || strtoupper($maintenance->tipo) === 'GARANTIA') {
                 $request->validate([
-                    'status_photo' => 'required|image|max:4096',
+                    'status_photo' => 'required|image|mimes:jpeg,png,gif,webp|max:4096',
                 ], [
                     'status_photo.required' => 'Debe adjuntar una imagen descriptiva al cambiar el estado del mantenimiento en garantía.',
                     'status_photo.image' => 'El archivo adjunto debe ser una imagen.',
+                ]);
+            } elseif ($request->hasFile('status_photo')) {
+                $request->validate([
+                    'status_photo' => 'image|mimes:jpeg,png,gif,webp|max:4096',
                 ]);
             }
 
@@ -590,34 +600,38 @@ class MaintenancesController extends Controller
             abort(403, 'No autorizado.');
         }
 
-        $maintenance = Maintenance::findOrFail($id);
-        
-        $maintenance->update([
-            'status' => 'CANCELADO',
-            'observaciones' => ($maintenance->observaciones ? $maintenance->observaciones . "\n" : '') . 'Revertido por envío erróneo de forma administrativa.'
-        ]);
+        $maintenance = DB::transaction(function () use ($id, $user) {
+            $maintenance = Maintenance::lockForUpdate()->findOrFail($id);
 
-        \App\Models\MaintenanceStatusLog::create([
-            'maintenances_id' => $maintenance->id,
-            'status' => 'CANCELADO',
-            'observaciones' => 'Revertido por envío erróneo de forma administrativa.',
-        ]);
+            $maintenance->update([
+                'status' => 'CANCELADO',
+                'observaciones' => ($maintenance->observaciones ? $maintenance->observaciones . "\n" : '') . 'Revertido por envío erróneo de forma administrativa.'
+            ]);
 
-        $inventario = $maintenance->partida;
-        if ($inventario) {
-            $inventario->update(['status' => 'VENDIDO']);
-            
-            $billing = \App\Models\Billing::where('partida_id', $inventario->id)->where('status', 'ANULADA')->first();
-            if ($billing) {
-                $billing->update(['status' => 'ACTIVA']);
+            \App\Models\MaintenanceStatusLog::create([
+                'maintenance_id' => $maintenance->id,
+                'status' => 'CANCELADO',
+                'photo_path' => null,
+            ]);
+
+            $inventario = $maintenance->partida;
+            if ($inventario) {
+                $inventario->update(['status' => 'VENDIDO']);
+
+                $billing = \App\Models\Billing::where('partida_id', $inventario->id)->where('status', 'ANULADA')->latest()->first();
+                if ($billing) {
+                    $billing->update(['status' => 'ACTIVA']);
+                }
             }
-        }
 
-        Bitacora::create([
-            'users_id' => $user->id,
-            'action' => 'REVERTIR_MANTENIMIENTO_ERROR',
-            'description' => "Mantenimiento #{$maintenance->id} revertido por error administrativo.",
-        ]);
+            Bitacora::create([
+                'users_id' => $user->id,
+                'action' => 'REVERTIR_MANTENIMIENTO_ERROR',
+                'description' => "Mantenimiento #{$maintenance->id} revertido por error administrativo.",
+            ]);
+
+            return $maintenance;
+        });
 
         // Notify via Telegram Group
         $partidaModel = $maintenance->partida;
@@ -826,7 +840,7 @@ class MaintenancesController extends Controller
             $notification = new SystemAlertNotification(
                 'Pieza a Rectificadora',
                 "La pieza '{$item->description}' salió a la rectificadora (Orden #{$item->maintenance_id}).",
-                route('maintenance.edit', $item->maintenance_id),
+                route('editMaintenance', $item->maintenance_id),
                 'fa-truck-arrow-right',
                 'amber'
             );
@@ -889,7 +903,7 @@ class MaintenancesController extends Controller
             $notification = new SystemAlertNotification(
                 'Entrada de Rectificadora',
                 "La pieza '{$item->description}' retornó de la rectificadora (Orden #{$item->maintenance_id}).",
-                route('maintenance.edit', $item->maintenance_id),
+                route('editMaintenance', $item->maintenance_id),
                 'fa-right-to-bracket',
                 'emerald'
             );
@@ -1043,10 +1057,10 @@ class MaintenancesController extends Controller
             'status' => $status,
         ]);
 
-        // Recalcular costo de mantenimiento
+        // Recalcular costo de mantenimiento (incluyendo materiales, accesorios e ítems)
         $maintenance = $item->maintenance;
         if ($maintenance) {
-            $totalCost = $maintenance->items()->sum('cost');
+            $totalCost = $this->calculateTotalCost($item->maintenance_id);
             $maintenance->update(['costo' => $totalCost]);
         }
 

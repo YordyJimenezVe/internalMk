@@ -138,102 +138,9 @@ class BillingsController extends Controller
 
         $billing->serial_image_url = $billing->serial_image_path ? asset('storage/' . $billing->serial_image_path) : null;
 
-        $now = Carbon::now();
-        $today = Carbon::today();
-        $nineAm = $today->copy()->setHour(9)->setMinute(0);
-        $twoPm = $today->copy()->setHour(14)->setMinute(0);
-
-        $latestRate = ExchangeRate::where('source', 'BCV')->latest()->first();
-        $tasa = $latestRate ? (float) $latestRate->rate : 0;
-        $shouldFetch = false;
-
-        if (!$latestRate) {
-            $shouldFetch = true;
-        } else {
-            $lastUpdate = $latestRate->created_at;
-            if ($now->greaterThanOrEqualTo($twoPm)) {
-                if ($lastUpdate->lessThan($twoPm))
-                    $shouldFetch = true;
-            } elseif ($now->greaterThanOrEqualTo($nineAm)) {
-                if ($lastUpdate->lessThan($nineAm))
-                    $shouldFetch = true;
-            }
-            // Antes de las 9 AM usamos la última que tengamos (usualmente la de ayer tarde)
-        }
-
-        if ($shouldFetch) {
-            try {
-                $client = new Client([
-                    'verify' => false,
-                    'timeout' => 5,
-                    'connect_timeout' => 5,
-                    'headers' => [
-                        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                        'Accept' => 'text/html,application/xhtml+xml,xml;q=0.9,image/webp,*/*;q=0.8',
-                    ]
-                ]);
-
-                $response = $client->request('GET', 'https://www.bcv.org.ve/');
-                $html = $response->getBody()->getContents();
-                $crawler = new Crawler($html);
-                $tasaRaw = $crawler->filter('#dolar strong')->text();
-                $newTasa = (float) str_replace(',', '.', trim($tasaRaw));
-
-                if ($newTasa > 0) {
-                    ExchangeRate::create(['rate' => $newTasa, 'source' => 'BCV']);
-                    $tasa = $newTasa;
-                }
-            } catch (\Exception $e) {
-                // Si falla, mantenemos la $tasa previa (la última en DB) o 0 si no había nada
-            }
-        }
-
-        $savedRate = (float) ($billing->tasa_bcv ?? ($billing->container->tasa_bcv ?? 0));
-        if ($savedRate <= 0 && (float) ($billing->costo ?? 0) > 0 && (float) ($billing->costo_importacion_unitario ?? 0) > 0) {
-            $savedRate = (float) $billing->costo_importacion_unitario / (float) $billing->costo;
-        }
-
-        // 1. Obtener Costo Base en USD
-        $costoUsd = (float) ($billing->costo ?? 0);
-        if ($costoUsd <= 0 && (float) ($billing->costo_importacion_unitario ?? 0) > 0) {
-            if ($savedRate > 0) {
-                $costoUsd = (float) $billing->costo_importacion_unitario / $savedRate;
-            } elseif ($tasa > 0) {
-                $costoUsd = (float) $billing->costo_importacion_unitario / $tasa;
-            }
-        }
-
-        // 2. Sumar la base imponible de repuestos/servicios de taller conciliados con FACTURA (en Bs.)
-        $mantenimientosFacturablesBs = 0;
-        foreach ($billing->maintenances as $maint) {
-            $mantenimientosFacturablesBs += (float) $maint->items()
-                ->where('document_type', 'FACTURA')
-                ->where('status', 'CONCILIADO')
-                ->sum('base_imponible');
-        }
-        $mantenimientosUsd = $tasa > 0 ? ($mantenimientosFacturablesBs / $tasa) : 0;
-
-        // 3. Evaluar Prorrateo de Gastos y Porcentaje de Utilidad
-        if ($billing->price && (float) $billing->price > 0 && $savedRate > 0) {
-            $costoDeclarado = ((float) $billing->price / $savedRate) + $mantenimientosUsd;
-        } else {
-            $prorrateoBs = (float) ($billing->prorrateo_gastos ?? 0);
-            $hasProrrateo = $prorrateoBs > 0;
-            $rateForProrrateo = $savedRate > 0 ? $savedRate : $tasa;
-
-            if ($hasProrrateo) {
-                $prorrateoUsd = $rateForProrrateo > 0 ? ($prorrateoBs / $rateForProrrateo) : 0;
-                $costoLandedUsd = $costoUsd + $prorrateoUsd + $mantenimientosUsd;
-                $utilityPercentage = $billing->porcentaje_utilidad !== null 
-                    ? (float) $billing->porcentaje_utilidad 
-                    : (float) \App\Models\Setting::get('utility_percentage', 30);
-
-                $costoDeclarado = $costoLandedUsd * (1 + ($utilityPercentage / 100));
-            } else {
-                // Si NO tiene prorrateo asignado: solo se aplica el costo base USD + taller facturable en USD
-                $costoDeclarado = $costoUsd + $mantenimientosUsd;
-            }
-        }
+        $tasa = app(\App\Services\BcvRateService::class)->getLatestRate();
+        $billing->loadMissing(['container', 'maintenances.items']);
+        $costoDeclarado = app(\App\Services\PricingService::class)->calculateDeclaredUsdForBilling($billing, $tasa);
 
         return inertia('Bill/Create', [
             'data' => $billing,
@@ -270,34 +177,9 @@ class BillingsController extends Controller
 
         $valorD = $request->input('divisa');
 
-        // Helper function to clean numeric input
+        // Helper function to clean numeric input (unificado con CurrencyParser)
         $cleanNumeric = function ($value) {
-            if (empty($value))
-                return 0;
-            // If it has both , and . the last one is the decimal
-            if (strpos($value, '.') !== false && strpos($value, ',') !== false) {
-                if (strrpos($value, '.') > strrpos($value, ',')) {
-                    return (float) str_replace(',', '', $value);
-                } else {
-                    return (float) str_replace(['.', ','], ['', '.'], $value);
-                }
-            }
-            // If it only has one separator
-            if (strpos($value, ',') !== false) {
-                // If there are exactly 2 digits after comma, it's a decimal
-                if (preg_match('/,\d{2}$/', $value)) {
-                    return (float) str_replace(['.', ','], ['', '.'], $value);
-                }
-                return (float) str_replace(',', '', $value);
-            }
-            if (strpos($value, '.') !== false) {
-                // If there are exactly 2 digits after dot, it's a decimal
-                if (preg_match('/\.\d{2}$/', $value)) {
-                    return (float) $value;
-                }
-                return (float) str_replace('.', '', $value);
-            }
-            return (float) $value;
+            return \App\Support\CurrencyParser::toFloat($value);
         };
 
         $txResult = DB::transaction(function () use ($request, $valorD, $cleanNumeric) {
@@ -379,6 +261,9 @@ class BillingsController extends Controller
             $partida->total = $salePrice > 0 ? $salePrice : $numericDivisa;
 
             $partida->user_id = Auth::id(); // Assign current user
+            if (empty($partida->status)) {
+                $partida->status = 'ACTIVA';
+            }
             $partida->save();
 
             // 1. Update Inventario Status and Record the actual sale price
@@ -492,7 +377,7 @@ class BillingsController extends Controller
         $bill->load(['inventario.container', 'secondInventario.container']);
 
         $availableItems = Inventario::where('status', 'DISPONIBLE')
-            ->whereDoesntHave('bill')
+            ->withoutActiveBilling()
             ->select('id', 'codInv', 'tipo', 'marca', 'modelo', 'serial', 'año', 'price', 'container_id', 'observation')
             ->with('container:id,cod,expediente')
             ->orderBy('id', 'desc')
@@ -520,124 +405,144 @@ class BillingsController extends Controller
             'warranty_months.max' => 'La vigencia máxima de la póliza de garantía no puede exceder los 4 meses.',
         ]);
 
-        $billing = Billing::with(['inventario', 'secondInventario'])->findOrFail($id);
+        $errorResponse = DB::transaction(function () use ($request, $id) {
+            $billing = Billing::with(['inventario', 'secondInventario'])->lockForUpdate()->findOrFail($id);
 
-        // --- Verificación y cambio de Ítem (partida_id) ---
-        $newPartidaId = $request->input('partida_id');
-        $oldPartidaId = $billing->partida_id;
+            // --- Verificación y cambio de Ítem (partida_id) ---
+            $newPartidaId = $request->input('partida_id');
+            $oldPartidaId = $billing->partida_id;
 
-        if (!empty($newPartidaId) && (int)$newPartidaId !== (int)$oldPartidaId) {
-            $newItem = Inventario::find($newPartidaId);
-            if (!$newItem) {
-                return back()->withErrors(['partida_id' => 'El nuevo elemento de inventario seleccionado no existe.']);
-            }
+            if (!empty($newPartidaId) && (int) $newPartidaId !== (int) $oldPartidaId) {
+                $newItem = Inventario::lockForUpdate()->find($newPartidaId);
+                if (!$newItem) {
+                    return ['partida_id' => 'El nuevo elemento de inventario seleccionado no existe.'];
+                }
 
-            // Validar que el nuevo ítem esté DISPONIBLE y no haya sido vendido en otra factura
-            $isSoldOnOtherBill = $newItem->bill()->where('id', '!=', $billing->id)->exists();
-            if ($newItem->status !== 'DISPONIBLE' || $isSoldOnOtherBill) {
-                $cod = $newItem->codInv ?: $newItem->id;
-                return back()->withErrors([
-                    'partida_id' => "El ítem #{$newItem->id} (Nro. Inv: {$cod} - {$newItem->marca} {$newItem->modelo}) no está DISPONIBLE o ya fue vendido. (Estatus actual: {$newItem->status})"
+                // Validar que el nuevo ítem esté DISPONIBLE y no tenga otra factura ACTIVA
+                $isSoldOnOtherBill = Billing::active()
+                    ->where('id', '!=', $billing->id)
+                    ->where(function ($q) use ($newItem) {
+                        $q->where('partida_id', $newItem->id)
+                          ->orWhere('second_partida_id', $newItem->id);
+                    })
+                    ->exists();
+                if ($newItem->status !== 'DISPONIBLE' || $isSoldOnOtherBill) {
+                    $cod = $newItem->codInv ?: $newItem->id;
+                    return [
+                        'partida_id' => "El ítem #{$newItem->id} (Nro. Inv: {$cod} - {$newItem->marca} {$newItem->modelo}) no está DISPONIBLE o ya fue vendido. (Estatus actual: {$newItem->status})"
+                    ];
+                }
+
+                // Liberar ítem anterior a DISPONIBLE
+                $oldItem = $billing->inventario;
+                if ($oldItem) {
+                    $oldItem->update([
+                        'status' => 'DISPONIBLE',
+                        'price_sale' => null,
+                    ]);
+
+                    $oldCod = $oldItem->codInv ?: $oldItem->id;
+                    $newCod = $newItem->codInv ?: $newItem->id;
+
+                    $this->createBitacoraEntry(
+                        'UPDATE',
+                        $billing->numero_factura,
+                        'partida_id',
+                        "Ítem anterior liberado a DISPONIBLE: #{$oldItem->id} [Nro. Inv: {$oldCod}] {$oldItem->marca} {$oldItem->modelo}",
+                        "Nuevo ítem asignado como VENDIDO: #{$newItem->id} [Nro. Inv: {$newCod}] {$newItem->marca} {$newItem->modelo}"
+                    );
+                }
+
+                // Asignar y marcar nuevo ítem como VENDIDO
+                $newItem->update([
+                    'status' => 'VENDIDO',
+                    'price_sale' => $billing->total ?? $billing->divisa ?? $newItem->price_sale,
                 ]);
+
+                // Sincronizar también la solicitud de facturación asociada si existía
+                \App\Models\BillingRequest::where('partida_id', $oldPartidaId)
+                    ->where(function ($q) use ($billing) {
+                        if (!empty($billing->client_cedula)) {
+                            $q->where('client_cedula', $billing->client_cedula);
+                        } elseif (!empty($billing->client_name)) {
+                            $q->where('client_name', $billing->client_name);
+                        }
+                    })
+                    ->update(['partida_id' => $newItem->id]);
+
+                $billing->partida_id = $newItem->id;
             }
 
-            // Liberar ítem anterior a DISPONIBLE
-            $oldItem = $billing->inventario;
-            if ($oldItem) {
-                $oldItem->update([
-                    'status' => 'DISPONIBLE',
-                    'price_sale' => null,
-                ]);
+            // --- Manejo de second_partida_id (por si es juego de cámaras) ---
+            if ($request->has('second_partida_id')) {
+                $newSecondId = $request->input('second_partida_id');
+                $oldSecondId = $billing->second_partida_id;
 
-                $oldCod = $oldItem->codInv ?: $oldItem->id;
-                $newCod = $newItem->codInv ?: $newItem->id;
+                if ((int) $newSecondId !== (int) $oldSecondId) {
+                    if (!empty($newSecondId)) {
+                        $newSecondItem = Inventario::lockForUpdate()->find($newSecondId);
+                        if (!$newSecondItem) {
+                            return ['second_partida_id' => 'La segunda cámara seleccionada no existe.'];
+                        }
+                        $isSecondSold = Billing::active()
+                            ->where('id', '!=', $billing->id)
+                            ->where(function ($q) use ($newSecondItem) {
+                                $q->where('partida_id', $newSecondItem->id)
+                                  ->orWhere('second_partida_id', $newSecondItem->id);
+                            })
+                            ->exists();
+                        if ($newSecondItem->status !== 'DISPONIBLE' || $isSecondSold) {
+                            return ['second_partida_id' => "La segunda cámara #{$newSecondItem->id} no está DISPONIBLE o ya fue vendida."];
+                        }
 
-                $this->createBitacoraEntry(
-                    'UPDATE',
-                    $billing->numero_factura,
-                    'partida_id',
-                    "Ítem anterior liberado a DISPONIBLE: #{$oldItem->id} [Nro. Inv: {$oldCod}] {$oldItem->marca} {$oldItem->modelo}",
-                    "Nuevo ítem asignado como VENDIDO: #{$newItem->id} [Nro. Inv: {$newCod}] {$newItem->marca} {$newItem->modelo}"
-                );
-            }
+                        $oldSecond = $billing->secondInventario;
+                        if ($oldSecond) {
+                            $oldSecond->update(['status' => 'DISPONIBLE', 'price_sale' => null]);
+                        }
 
-            // Asignar y marcar nuevo ítem como VENDIDO
-            $newItem->update([
-                'status' => 'VENDIDO',
-                'price_sale' => $billing->total ?? $billing->big ?? $newItem->price,
-            ]);
-
-            // Sincronizar también la solicitud de facturación asociada si existía
-            \App\Models\BillingRequest::where('partida_id', $oldPartidaId)
-                ->where(function ($q) use ($billing) {
-                    if (!empty($billing->client_cedula)) {
-                        $q->where('client_cedula', $billing->client_cedula);
-                    } elseif (!empty($billing->client_name)) {
-                        $q->where('client_name', $billing->client_name);
+                        $newSecondItem->update(['status' => 'VENDIDO', 'price_sale' => 0]);
+                        $billing->second_partida_id = $newSecondItem->id;
+                    } else {
+                        $oldSecond = $billing->secondInventario;
+                        if ($oldSecond) {
+                            $oldSecond->update(['status' => 'DISPONIBLE', 'price_sale' => null]);
+                        }
+                        $billing->second_partida_id = null;
                     }
-                })
-                ->update(['partida_id' => $newItem->id]);
-
-            $billing->partida_id = $newItem->id;
-        }
-
-        // --- Manejo de second_partida_id (por si es juego de cámaras) ---
-        if ($request->has('second_partida_id')) {
-            $newSecondId = $request->input('second_partida_id');
-            $oldSecondId = $billing->second_partida_id;
-
-            if ((int)$newSecondId !== (int)$oldSecondId) {
-                if (!empty($newSecondId)) {
-                    $newSecondItem = Inventario::find($newSecondId);
-                    if (!$newSecondItem) {
-                        return back()->withErrors(['second_partida_id' => 'La segunda cámara seleccionada no existe.']);
-                    }
-                    $isSecondSold = $newSecondItem->bill()->where('id', '!=', $billing->id)->exists();
-                    if ($newSecondItem->status !== 'DISPONIBLE' || $isSecondSold) {
-                        return back()->withErrors(['second_partida_id' => "La segunda cámara #{$newSecondItem->id} no está DISPONIBLE o ya fue vendida."]);
-                    }
-
-                    $oldSecond = $billing->secondInventario;
-                    if ($oldSecond) {
-                        $oldSecond->update(['status' => 'DISPONIBLE', 'price_sale' => null]);
-                    }
-
-                    $newSecondItem->update(['status' => 'VENDIDO', 'price_sale' => 0]);
-                    $billing->second_partida_id = $newSecondItem->id;
-                } else {
-                    $oldSecond = $billing->secondInventario;
-                    if ($oldSecond) {
-                        $oldSecond->update(['status' => 'DISPONIBLE', 'price_sale' => null]);
-                    }
-                    $billing->second_partida_id = null;
                 }
             }
-        }
 
-        $originalValues = $billing->getOriginal();
-        $excludeOnUpdate = ['partida_id', 'second_partida_id'];
-        if (!Billing::hasWarrantyMonthsColumn()) {
-            $excludeOnUpdate[] = 'warranty_months';
-        }
-        $campos = $request->except($excludeOnUpdate);
-        if (array_key_exists('warranty_months', $campos)) {
-            $campos['warranty_months'] = ($campos['warranty_months'] !== null && $campos['warranty_months'] !== '')
-                ? Billing::clampWarrantyMonths((int) $campos['warranty_months'])
-                : null;
-        }
-        $coleccionA = collect($originalValues);
-        $coleccionB = collect($campos);
-        $indicesComunes = $coleccionA->intersectByKeys($coleccionB)->keys();
-        foreach ($indicesComunes as $indice => $value) {
-            $original = $coleccionA[$value];
-            $campoVal = $coleccionB[$value];
-            if ($original != $campoVal) {
-                $this->createBitacoraEntry('UPDATE', $billing->numero_factura, $indicesComunes[$indice], 'Valor Original: ' . $original, 'Valor Nuevo: ' . $campoVal);
+            $originalValues = $billing->getOriginal();
+            $excludeOnUpdate = ['partida_id', 'second_partida_id'];
+            if (!Billing::hasWarrantyMonthsColumn()) {
+                $excludeOnUpdate[] = 'warranty_months';
             }
-        }
+            $campos = $request->except($excludeOnUpdate);
+            if (array_key_exists('warranty_months', $campos)) {
+                $campos['warranty_months'] = ($campos['warranty_months'] !== null && $campos['warranty_months'] !== '')
+                    ? Billing::clampWarrantyMonths((int) $campos['warranty_months'])
+                    : null;
+            }
+            $coleccionA = collect($originalValues);
+            $coleccionB = collect($campos);
+            $indicesComunes = $coleccionA->intersectByKeys($coleccionB)->keys();
+            foreach ($indicesComunes as $indice => $value) {
+                $original = $coleccionA[$value];
+                $campoVal = $coleccionB[$value];
+                if ($original != $campoVal) {
+                    $this->createBitacoraEntry('UPDATE', $billing->numero_factura, $indicesComunes[$indice], 'Valor Original: ' . $original, 'Valor Nuevo: ' . $campoVal);
+                }
+            }
 
-        $billing->fill($campos);
-        $billing->save();
+            $billing->fill($campos);
+            $billing->save();
+
+            return null;
+        });
+
+        if ($errorResponse !== null) {
+            return back()->withErrors($errorResponse);
+        }
 
         return redirect()->route('billing');
     }
@@ -651,12 +556,33 @@ class BillingsController extends Controller
      */
     public function destroy(Request $request, int $id)
     {
-        //$billing = Billing::findOrFail($id);
-        $billing = Billing::with(['partida', 'partidas'])->findOrFail($id);
-        $marca = $billing->partidas->first()->marca;
-        $modelo = $billing->partidas->first()->modelo;
-        $billing->delete();
-        $this->createBitacoraEntry('DELETE', $billing->numero_factura . " " . $marca . " " . $modelo);
+        DB::transaction(function () use ($id) {
+            $billing = Billing::with(['partida', 'secondPartida'])->lockForUpdate()->findOrFail($id);
+            $marca = $billing->partida?->marca ?? 'N/A';
+            $modelo = $billing->partida?->modelo ?? '';
+            $numeroFactura = $billing->numero_factura ?? ('ID #' . $billing->id);
+            $partidaIds = array_filter([$billing->partida_id, $billing->second_partida_id]);
+
+            $billing->delete();
+
+            foreach ($partidaIds as $partidaId) {
+                $hasOtherActiveBilling = Billing::where(function ($q) use ($partidaId) {
+                        $q->where('partida_id', $partidaId)
+                          ->orWhere('second_partida_id', $partidaId);
+                    })
+                    ->where(function ($q) {
+                        $q->whereNull('status')->orWhere('status', '!=', 'ANULADA');
+                    })
+                    ->exists();
+
+                if (!$hasOtherActiveBilling) {
+                    Inventario::where('id', $partidaId)->update(['status' => 'DISPONIBLE']);
+                }
+            }
+
+            $this->createBitacoraEntry('DELETE', trim($numeroFactura . ' ' . $marca . ' ' . $modelo));
+        });
+
         return redirect()->route('billing');
     }
 
@@ -707,7 +633,11 @@ class BillingsController extends Controller
         }
 
         $excludeBillId = request()->query('exclude_bill_id');
-        $hasOtherBill = $item->bill()
+        $hasOtherBill = Billing::active()
+            ->where(function ($q) use ($item) {
+                $q->where('partida_id', $item->id)
+                  ->orWhere('second_partida_id', $item->id);
+            })
             ->when($excludeBillId, function ($q) use ($excludeBillId) {
                 $q->where('id', '!=', $excludeBillId);
             })
@@ -751,17 +681,13 @@ class BillingsController extends Controller
      */
     public function returnSubmit(Request $request, int $id)
     {
-        $billing = Billing::with(['partida.container', 'secondPartida.container'])->findOrFail($id);
         $returnType = $request->input('return_type', 'TOTAL');
-        $inventario = $billing->partida;
 
         // Validar tipo de devolución
         if (!in_array($returnType, ['TOTAL', 'TEMPORAL', 'DESINCORPORACION', 'CAMBIO'])) {
             return back()->withErrors(['return_type' => 'Tipo de devolución no válido.']);
         }
 
-        // Si es CAMBIO, validar el nuevo ítem entrante
-        $newItem = null;
         if ($returnType === 'CAMBIO') {
             $request->validate([
                 'nuevo_partida_id' => 'required|integer|exists:inventarios,id',
@@ -769,114 +695,148 @@ class BillingsController extends Controller
                 'nuevo_partida_id.required' => 'Debe ingresar o seleccionar el ID del nuevo elemento (motor, caja, cámara, etc.).',
                 'nuevo_partida_id.exists' => 'El elemento indicado con ese ID no existe en el inventario.',
             ]);
-
-            $nuevoPartidaId = (int) $request->input('nuevo_partida_id');
-            if ($inventario && $nuevoPartidaId === (int) $inventario->id) {
-                return back()->withErrors(['nuevo_partida_id' => 'El nuevo elemento no puede ser el mismo elemento actual de la factura.']);
-            }
-
-            $newItem = Inventario::findOrFail($nuevoPartidaId);
-            if ($newItem->status !== 'DISPONIBLE') {
-                return back()->withErrors(['nuevo_partida_id' => "El elemento #{$newItem->id} ({$newItem->tipo} {$newItem->marca}) no está DISPONIBLE (Estatus actual: {$newItem->status})."]);
-            }
         }
 
-        // 1. Determinar nuevo estado para el inventario saliente
-        $newStatus = 'DISPONIBLE';
-        $actionVerb = 'DEVOLUCIÓN TOTAL';
+        $txResult = DB::transaction(function () use ($request, $id, $returnType) {
+            $billing = Billing::with(['partida.container', 'secondPartida.container'])->lockForUpdate()->findOrFail($id);
+            $inventario = $billing->partida_id ? Inventario::lockForUpdate()->find($billing->partida_id) : null;
+            $secondInventario = $billing->second_partida_id ? Inventario::lockForUpdate()->find($billing->second_partida_id) : null;
 
-        if ($returnType === 'TEMPORAL') {
-            $newStatus = 'GARANTIA';
-            $actionVerb = 'DEVOLUCIÓN POR GARANTÍA';
-        } elseif ($returnType === 'DESINCORPORACION') {
-            $newStatus = 'DESINCORPORADO';
-            $actionVerb = 'DESINCORPORACIÓN';
-        } elseif ($returnType === 'CAMBIO') {
-            $oldItemDisposition = $request->input('old_item_status', 'GARANTIA');
-            $newStatus = in_array($oldItemDisposition, ['DISPONIBLE', 'DESINCORPORADO']) ? $oldItemDisposition : 'GARANTIA';
-            $actionVerb = 'CAMBIO DE PRODUCTO';
-        }
+            $newItem = null;
+            if ($returnType === 'CAMBIO') {
+                $nuevoPartidaId = (int) $request->input('nuevo_partida_id');
+                if ($inventario && $nuevoPartidaId === (int) $inventario->id) {
+                    return ['errors' => ['nuevo_partida_id' => 'El nuevo elemento no puede ser el mismo elemento actual de la factura.']];
+                }
 
-        // 2. Actualizar Inventario (Ítem actual/saliente)
-        if ($inventario) {
-            $inventario->update(['status' => $newStatus]);
+                $newItem = Inventario::lockForUpdate()->findOrFail($nuevoPartidaId);
+                $hasActiveBillOnNew = Billing::active()
+                    ->where('id', '!=', $billing->id)
+                    ->where(function ($q) use ($newItem) {
+                        $q->where('partida_id', $newItem->id)
+                          ->orWhere('second_partida_id', $newItem->id);
+                    })
+                    ->exists();
+                if ($newItem->status !== 'DISPONIBLE' || $hasActiveBillOnNew) {
+                    return ['errors' => ['nuevo_partida_id' => "El elemento #{$newItem->id} ({$newItem->tipo} {$newItem->marca}) no está DISPONIBLE (Estatus actual: {$newItem->status})."]];
+                }
+            }
 
-            // Si es TEMPORAL o CAMBIO con destino a GARANTÍA, generar ticket de mantenimiento/revisión técnica
-            if ($returnType === 'TEMPORAL' || ($returnType === 'CAMBIO' && $newStatus === 'GARANTIA')) {
-                $maintDesc = $returnType === 'CAMBIO'
-                    ? "CAMBIO DE PRODUCTO / GARANTÍA. FACTURA ORIGINAL: #" . ($billing->numero_factura ?? 'S/N') . ". REEMPLAZADO POR NUEVO ÍTEM #{$newItem->id} ({$newItem->tipo} {$newItem->marca} {$newItem->modelo})"
-                    : 'DEVOLUCIÓN TEMPORAL POR GARANTÍA. FACTURA ORIGINAL: #' . ($billing->numero_factura ?? 'S/N');
+            // 1. Determinar nuevo estado para el inventario saliente
+            $newStatus = 'DISPONIBLE';
+            $actionVerb = 'DEVOLUCIÓN TOTAL';
 
-                \App\Models\Maintenance::create([
-                    'fecha' => now()->format('Y-m-d'),
-                    'descripcion' => $maintDesc,
-                    'tipo' => 'GARANTÍA',
-                    'status' => 'EN ESPERA',
-                    'partida_id' => $inventario->id,
-                    'cedula_mecanico' => 0,
-                    'nombre_mecanico' => 'POR',
-                    'apellido_mecanico' => 'ASIGNAR',
-                    'observaciones' => 'Creado automáticamente tras ' . strtolower($actionVerb) . ' de la factura #' . ($billing->numero_factura ?? 'S/N') . '.',
+            if ($returnType === 'TEMPORAL') {
+                $newStatus = 'GARANTIA';
+                $actionVerb = 'DEVOLUCIÓN POR GARANTÍA';
+            } elseif ($returnType === 'DESINCORPORACION') {
+                $newStatus = 'DESINCORPORADO';
+                $actionVerb = 'DESINCORPORACIÓN';
+            } elseif ($returnType === 'CAMBIO') {
+                $oldItemDisposition = $request->input('old_item_status', 'GARANTIA');
+                $newStatus = in_array($oldItemDisposition, ['DISPONIBLE', 'DESINCORPORADO']) ? $oldItemDisposition : 'GARANTIA';
+                $actionVerb = 'CAMBIO DE PRODUCTO';
+            }
+
+            // 2. Actualizar Inventario (Ítem actual/saliente y segunda cámara si aplica)
+            if ($inventario) {
+                $inventario->update(['status' => $newStatus]);
+
+                if ($returnType === 'TEMPORAL' || ($returnType === 'CAMBIO' && $newStatus === 'GARANTIA')) {
+                    $maintDesc = $returnType === 'CAMBIO'
+                        ? "CAMBIO DE PRODUCTO / GARANTÍA. FACTURA ORIGINAL: #" . ($billing->numero_factura ?? 'S/N') . ". REEMPLAZADO POR NUEVO ÍTEM #{$newItem->id} ({$newItem->tipo} {$newItem->marca} {$newItem->modelo})"
+                        : 'DEVOLUCIÓN TEMPORAL POR GARANTÍA. FACTURA ORIGINAL: #' . ($billing->numero_factura ?? 'S/N');
+
+                    \App\Models\Maintenance::create([
+                        'fecha' => now()->format('Y-m-d'),
+                        'descripcion' => $maintDesc,
+                        'tipo' => 'GARANTÍA',
+                        'status' => 'EN ESPERA',
+                        'partida_id' => $inventario->id,
+                        'cedula_mecanico' => 0,
+                        'nombre_mecanico' => 'POR',
+                        'apellido_mecanico' => 'ASIGNAR',
+                        'observaciones' => 'Creado automáticamente tras ' . strtolower($actionVerb) . ' de la factura #' . ($billing->numero_factura ?? 'S/N') . '.',
+                    ]);
+                }
+            }
+
+            // Liberar o transicionar también la segunda cámara en devoluciones no-CAMBIO
+            if ($secondInventario && $returnType !== 'CAMBIO') {
+                $secondInventario->update(['status' => $newStatus]);
+            }
+
+            // 3. Si es CAMBIO, actualizar nuevo elemento entrante a VENDIDO
+            if ($returnType === 'CAMBIO' && $newItem) {
+                $newItem->update([
+                    'status' => 'VENDIDO',
+                    'price_sale' => $billing->total ?? $newItem->price_sale,
                 ]);
             }
-        }
 
-        // 3. Si es CAMBIO, actualizar nuevo elemento entrante a VENDIDO
-        if ($returnType === 'CAMBIO' && $newItem) {
-            $newItem->update([
-                'status' => 'VENDIDO',
-                'price_sale' => $billing->total ?? $newItem->price,
+            // 4. Registrar Reverse Bill (Nota de Crédito)
+            ReverseBill::create([
+                'users_id' => Auth::user()->id,
+                'numero_factura' => $request->input('numero_factura') ?? $billing->numero_factura ?? 'S/N',
+                'numero_control' => $request->input('numero_control') ?? $billing->numero_control ?? 'S/N',
+                'numero_nota_credito' => $request->input('numero_nota_credito') ?? 'S/N',
+                'numero_factura_afect' => $request->input('numero_factura_afect') ?? $billing->numero_factura_afect ?? $billing->numero_factura ?? 'S/N',
             ]);
-        }
 
-        // 4. Registrar Reverse Bill (Nota de Crédito)
-        ReverseBill::create([
-            'users_id' => Auth::user()->id,
-            'numero_factura' => $request->input('numero_factura') ?? $billing->numero_factura ?? 'S/N',
-            'numero_control' => $request->input('numero_control') ?? $billing->numero_control ?? 'S/N',
-            'numero_nota_credito' => $request->input('numero_nota_credito') ?? 'S/N',
-            'numero_factura_afect' => $request->input('numero_factura_afect') ?? $billing->numero_factura_afect ?? $billing->numero_factura ?? 'S/N',
-        ]);
+            // 5. Entrada en Bitácora
+            if ($returnType === 'CAMBIO') {
+                $descLog = mb_strtoupper("{$actionVerb} EN FACTURA: {$billing->numero_factura}. " .
+                    "ÍTEM ANTERIOR (#" . ($inventario ? $inventario->id : 'N/A') . "): " . ($inventario ? "{$inventario->tipo} {$inventario->marca} {$inventario->modelo} SERIAL: {$inventario->serial}" : 'N/A') . " (PASÓ A: {$newStatus}) -> " .
+                    "NUEVO ÍTEM (#{$newItem->id}): {$newItem->tipo} {$newItem->marca} {$newItem->modelo} SERIAL: {$newItem->serial} (PASÓ A: VENDIDO). " .
+                    "NOTA CRÉDITO: " . ($request->input('numero_nota_credito') ?? 'S/N'));
+            } else {
+                $descLog = mb_strtoupper("{$actionVerb} DE FACTURA: {$billing->numero_factura}. " .
+                    "NOTA CRÉDITO: " . ($request->input('numero_nota_credito') ?? 'S/N') . ". " .
+                    "ESTADO DE ITEM (#" . ($inventario ? $inventario->id : 'N/A') . "): {$newStatus}");
+            }
 
-        // 5. Entrada en Bitácora
-        if ($returnType === 'CAMBIO') {
-            $descLog = mb_strtoupper("{$actionVerb} EN FACTURA: {$billing->numero_factura}. " .
-                "ÍTEM ANTERIOR (#" . ($inventario ? $inventario->id : 'N/A') . "): " . ($inventario ? "{$inventario->tipo} {$inventario->marca} {$inventario->modelo} SERIAL: {$inventario->serial}" : 'N/A') . " (PASÓ A: {$newStatus}) -> " .
-                "NUEVO ÍTEM (#{$newItem->id}): {$newItem->tipo} {$newItem->marca} {$newItem->modelo} SERIAL: {$newItem->serial} (PASÓ A: VENDIDO). " .
-                "NOTA CRÉDITO: " . ($request->input('numero_nota_credito') ?? 'S/N'));
-        } else {
-            $descLog = mb_strtoupper("{$actionVerb} DE FACTURA: {$billing->numero_factura}. " .
-                "NOTA CRÉDITO: " . ($request->input('numero_nota_credito') ?? 'S/N') . ". " .
-                "ESTADO DE ITEM (#" . ($inventario ? $inventario->id : 'N/A') . "): {$newStatus}");
-        }
-
-        Bitacora::create([
-            'users_id' => Auth::user()->id,
-            'action' => mb_strtoupper($actionVerb),
-            'description' => $descLog,
-        ]);
-
-        // 6. Actualizar Factura
-        if ($returnType === 'CAMBIO') {
-            // En CAMBIO, la factura se mantiene activa y se actualiza el partida_id con el nuevo ítem
-            $motivoCambio = $request->input('motivo_cambio') ? " | MOTIVO: " . trim($request->input('motivo_cambio')) : '';
-            $obsLog = "CAMBIO DE ARTÍCULO [" . now()->format('d/m/Y H:i') . "]: ÍTEM ANTERIOR #" . ($inventario ? $inventario->id . " ({$inventario->tipo} {$inventario->marca} {$inventario->modelo} SERIAL: {$inventario->serial})" : 'N/A') .
-                " REEMPLAZADO POR NUEVO ÍTEM #{$newItem->id} ({$newItem->tipo} {$newItem->marca} {$newItem->modelo} SERIAL: {$newItem->serial}). NC: " . ($request->input('numero_nota_credito') ?? 'S/N') . $motivoCambio;
-
-            $billing->update([
-                'fecha' => $request->input('fecha_cambio') ?? now()->format('Y-m-d'),
-                'hora' => now()->format('H:i:s'),
-                'partida_id' => $newItem->id,
-                'numero_nota_credito' => $request->input('numero_nota_credito') ?? $billing->numero_nota_credito,
-                'numero_factura_afect' => $request->input('numero_factura_afect') ?? $billing->numero_factura_afect ?? $billing->numero_factura,
-                'observaciones' => trim(($billing->observaciones ? $billing->observaciones . " 
----
- " : "") . $obsLog),
+            Bitacora::create([
+                'users_id' => Auth::user()->id,
+                'action' => mb_strtoupper($actionVerb),
+                'description' => $descLog,
             ]);
-        } elseif ($returnType !== 'TEMPORAL') {
-            // TOTAL o DESINCORPORACION anulan la factura
-            $billing->update(['status' => 'ANULADA']);
+
+            // 6. Actualizar Factura
+            if ($returnType === 'CAMBIO') {
+                $motivoCambio = $request->input('motivo_cambio') ? " | MOTIVO: " . trim($request->input('motivo_cambio')) : '';
+                $obsLog = "CAMBIO DE ARTÍCULO [" . now()->format('d/m/Y H:i') . "]: ÍTEM ANTERIOR #" . ($inventario ? $inventario->id . " ({$inventario->tipo} {$inventario->marca} {$inventario->modelo} SERIAL: {$inventario->serial})" : 'N/A') .
+                    " REEMPLAZADO POR NUEVO ÍTEM #{$newItem->id} ({$newItem->tipo} {$newItem->marca} {$newItem->modelo} SERIAL: {$newItem->serial}). NC: " . ($request->input('numero_nota_credito') ?? 'S/N') . $motivoCambio;
+
+                $billing->update([
+                    'fecha' => $request->input('fecha_cambio') ?? now()->format('Y-m-d'),
+                    'hora' => now()->format('H:i:s'),
+                    'partida_id' => $newItem->id,
+                    'numero_nota_credito' => $request->input('numero_nota_credito') ?? $billing->numero_nota_credito,
+                    'numero_factura_afect' => $request->input('numero_factura_afect') ?? $billing->numero_factura_afect ?? $billing->numero_factura,
+                    'observaciones' => trim(($billing->observaciones ? $billing->observaciones . " \n---\n " : "") . $obsLog),
+                ]);
+            } elseif ($returnType !== 'TEMPORAL') {
+                $billing->update(['status' => 'ANULADA']);
+            }
+
+            return [
+                'billing' => $billing,
+                'inventario' => $inventario,
+                'newItem' => $newItem,
+                'newStatus' => $newStatus,
+                'actionVerb' => $actionVerb,
+            ];
+        });
+
+        if (!empty($txResult['errors'])) {
+            return back()->withErrors($txResult['errors']);
         }
+
+        $billing = $txResult['billing'];
+        $inventario = $txResult['inventario'];
+        $newItem = $txResult['newItem'];
+        $newStatus = $txResult['newStatus'];
+        $actionVerb = $txResult['actionVerb'];
 
         // 7. Notificación vía Telegram
         if ($returnType === 'CAMBIO') {

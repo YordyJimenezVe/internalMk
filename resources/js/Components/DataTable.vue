@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { router } from '@inertiajs/vue3';
-import { debounce } from 'lodash';
+import { debounce } from '@/utils/debounce';
 
 const props = defineProps({
     rows: Object, // Paginator object from Laravel

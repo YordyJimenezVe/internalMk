@@ -69,29 +69,31 @@ class BillingRequest extends Model
         return $this->belongsTo(User::class);
     }
 
+    public static function cleanupNotificationsForRequest(int $requestId): void
+    {
+        \Illuminate\Support\Facades\DB::table('notifications')
+            ->where(function ($query) use ($requestId) {
+                $query->where('data->billing_request_id', $requestId)
+                      ->orWhere('data', 'like', '%"billing_request_id":' . $requestId . '%');
+            })
+            ->whereNull('read_at')
+            ->update(['read_at' => now()]);
+    }
+
     public static function cleanupNotifications()
     {
-        // 1. Get all billing requests that are processed
-        $processedRequestIds = self::where('status', 'processed')->pluck('id')->toArray();
+        // Limpiar únicamente solicitudes procesadas recientes (últimos 7 días) con notificaciones sin leer
+        $recentProcessedIds = self::where('status', 'processed')
+            ->where('updated_at', '>=', now()->subDays(7))
+            ->pluck('id')
+            ->toArray();
 
-        // 2. Get all billing requests where underlying engine (partida) is VENDIDO
-        $soldRequestIds = self::whereHas('inventario', function($q) {
-            $q->where('status', 'VENDIDO');
-        })->where('status', 'processed')->pluck('id')->toArray();
+        if (empty($recentProcessedIds)) {
+            return;
+        }
 
-        $allCompletedRequestIds = array_unique(array_merge($processedRequestIds, $soldRequestIds));
-
-        if (!empty($allCompletedRequestIds)) {
-            // Mark pending request notifications as read for completed requests
-            foreach ($allCompletedRequestIds as $requestId) {
-                \Illuminate\Support\Facades\DB::table('notifications')
-                    ->where(function($query) use ($requestId) {
-                        $query->where('data->billing_request_id', $requestId)
-                              ->orWhere('data', 'like', '%"billing_request_id":' . $requestId . '%');
-                    })
-                    ->whereNull('read_at')
-                    ->update(['read_at' => now()]);
-            }
+        foreach ($recentProcessedIds as $requestId) {
+            self::cleanupNotificationsForRequest((int) $requestId);
         }
     }
 }

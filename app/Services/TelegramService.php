@@ -2,24 +2,43 @@
 
 namespace App\Services;
 
+use App\Jobs\SendTelegramMessageJob;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class TelegramService
 {
     /**
-     * Envía un mensaje al grupo de Telegram configurado.
-     *
-     * @param string $message
-     * @return bool
+     * Despacha un mensaje al grupo de Telegram configurado (asíncrono cuando la cola no es sync).
      */
     public static function sendMessage(string $message): bool
     {
-        $token = env('TELEGRAM_BOT_TOKEN');
-        $chatId = env('TELEGRAM_CHAT_ID');
+        $token = config('services.telegram.bot_token');
+        $chatId = config('services.telegram.chat_id');
 
         if (!$token || !$chatId) {
-            Log::warning('Telegram notification skipped: TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not configured in .env');
+            Log::warning('Telegram notification skipped: services.telegram.bot_token or chat_id not configured');
+            return false;
+        }
+
+        if (config('queue.default') === 'sync') {
+            return self::sendNow($message);
+        }
+
+        SendTelegramMessageJob::dispatch($message);
+        return true;
+    }
+
+    /**
+     * Ejecuta el envío HTTP inmediato hacia la API de Telegram.
+     */
+    public static function sendNow(string $message): bool
+    {
+        $token = config('services.telegram.bot_token');
+        $chatId = config('services.telegram.chat_id');
+
+        if (!$token || !$chatId) {
+            Log::warning('Telegram notification skipped: services.telegram.bot_token or chat_id not configured');
             return false;
         }
 
@@ -36,7 +55,7 @@ class TelegramService
 
             Log::error('Telegram API error: ' . $response->body());
             return false;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error('Telegram notification exception: ' . $e->getMessage());
             return false;
         }

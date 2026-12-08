@@ -289,32 +289,46 @@ class BillingRequestController extends Controller
                     return null; // Skip if already sold, inoperative/disassembled or internal use
                 }
 
-                // 1. Create Billing Record (Sale Log)
+                // 1. Create Billing Record (Sale Log) con montos consistentes en Bs y USD
+                $quantity = max(1, (int) ($billingRequest->quantity ?? 1));
+                $unitUsd = (float) ($billingRequest->price ?? 0);
+                $totalUsd = round($unitUsd * $quantity, 2);
+                $bcvRate = app(\App\Services\BcvRateService::class)->getLatestRate();
+                $declaredUsd = app(\App\Services\PricingService::class)->calculateDeclaredUsdForBilling($partida, $bcvRate);
+                $baseUsd = $declaredUsd > 0 ? $declaredUsd : $totalUsd;
+
+                $bigBs = $bcvRate > 0 ? round($baseUsd * $bcvRate, 2) : 0.0;
+                $ivaBs = round($bigBs * 0.16, 2);
+                $totalBs = round($bigBs + $ivaBs, 2);
+
                 $newBill = \App\Models\Billing::create([
                     'fecha' => now()->format('Y-m-d'),
                     'hora' => now()->format('H:i:s'),
                     'partida_id' => $partida->id,
                     'second_partida_id' => $billingRequest->second_partida_id,
-                    'precio_total' => $billingRequest->price,
+                    'big' => number_format($bigBs, 2, ',', '.'),
+                    'iva' => number_format($ivaBs, 2, ',', '.'),
+                    'igtf' => '0,00',
+                    'value_divisa' => $bcvRate > 0 ? number_format($bcvRate, 4, '.', '') : null,
+                    'precio_total' => number_format($totalBs, 2, ',', '.'),
+                    'total' => $totalUsd,
+                    'status' => 'ACTIVA',
                     'user_id' => auth()->id(),
                     'client_name' => $billingRequest->client_name,
                     'client_cedula' => $billingRequest->client_cedula,
                     'client_phone' => $billingRequest->client_phone,
                     'client_address' => $billingRequest->client_address,
                     'client_email' => $billingRequest->client_email,
-                    'bs' => 0,
-                    'divisa' => $billingRequest->price * $billingRequest->quantity,
+                    'bs' => '0,00',
+                    'divisa' => $totalUsd,
                     'observaciones' => $billingRequest->observation,
                 ]);
 
                 // 2. Update Partida Status
-                if ($partida->stock >= $billingRequest->quantity) {
-                    if ($partida->stock <= $billingRequest->quantity) {
-                        $partida->update(['status' => 'VENDIDO']);
-                    }
-                } else {
-                    $partida->update(['status' => 'VENDIDO']);
-                }
+                $partida->update([
+                    'status' => 'VENDIDO',
+                    'price_sale' => $totalUsd,
+                ]);
 
                 // If it was a pair of cameras, mark the second camera as VENDIDO as well!
                 if ($billingRequest->second_partida_id) {

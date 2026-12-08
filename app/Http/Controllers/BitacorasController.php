@@ -24,7 +24,7 @@ class BitacorasController extends Controller
     {
         $search = $request->input('search');
         $sort = $request->input('sort', 'created_at');
-        $direction = $request->input('direction', 'desc');
+        $direction = strtolower((string) $request->input('direction', 'desc')) === 'asc' ? 'asc' : 'desc';
 
         $query = Bitacora::query()
             ->select('bitacoras.*')

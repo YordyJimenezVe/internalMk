@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { router } from '@inertiajs/vue3';
+import { getBrandBadgeLogoUrl } from '@/utils/brands';
 import axios from 'axios';
 
 const props = defineProps({
@@ -20,6 +21,7 @@ const selectedGroupingMode = ref(props.initialGroupingMode || 'base');
 const selectedProductType = ref(props.initialProductType || 'all');
 const searchQuery = ref('');
 const isLoading = ref(false);
+const loadError = ref('');
 const currentReportData = ref(props.reportData);
 
 const months = [
@@ -80,6 +82,7 @@ const setPresetRange = (preset) => {
 
 const fetchReportData = async () => {
     isLoading.value = true;
+    loadError.value = '';
     try {
         const response = await axios.get(route('reports.monthly.data'), {
             params: {
@@ -93,6 +96,7 @@ const fetchReportData = async () => {
         currentReportData.value = response.data;
     } catch (error) {
         console.error('Error al cargar datos del reporte:', error);
+        loadError.value = 'No se pudieron cargar los datos del reporte. Intenta nuevamente.';
     } finally {
         isLoading.value = false;
     }
@@ -151,73 +155,9 @@ const filteredBrands = computed(() => {
 
 const failedLogos = ref({});
 
-const getBrandSlug = (brandName) => {
-    if (!brandName) return null;
-    const b = brandName.toLowerCase();
-    
-    const slugMap = {
-        'chevrolet': 'chevrolet',
-        'chevy': 'chevrolet',
-        'ford': 'ford',
-        'toyota': 'toyota',
-        'totota': 'toyota',
-        'jeep': 'jeep',
-        'hyundai': 'hyundai',
-        'kia': 'kia',
-        'nissan': 'nissan',
-        'mitsubishi': 'mitsubishi',
-        'dodge': 'dodge',
-        'ram': 'ram',
-        'chrysler': 'chrysler',
-        'honda': 'honda',
-        'mazda': 'mazda',
-        'isuzu': 'isuzu',
-        'volkswagen': 'volkswagen',
-        'vw': 'volkswagen',
-        'cummins': 'cummins',
-        'mack': 'mack',
-        'international': 'international',
-        'daewoo': 'daewoo',
-        'weichai': 'weichai',
-        'weichay': 'weichai',
-        'allison': 'allison',
-        'alison': 'allison',
-        'caterpillar': 'caterpillar',
-        'cat': 'caterpillar',
-        'fiat': 'fiat',
-        'mercedes': 'mercedes',
-        'mini': 'mini',
-        'suzuki': 'suzuki',
-        'bmw': 'bmw',
-        'audi': 'audi',
-        'volvo': 'volvo',
-        'peugeot': 'peugeot',
-        'renault': 'renault',
-        'caribe': 'isuzu',
-    };
-
-    for (const key in slugMap) {
-        if (b.includes(key)) return slugMap[key];
-    }
-    return null;
-};
-
 const getBrandLogoUrl = (brandName) => {
-    const slug = getBrandSlug(brandName);
-    if (!slug || failedLogos.value[brandName]) return null;
-
-    if (slug === 'cummins') return '/cummins-logo.svg';
-    if (slug === 'international') return '/international-logo.svg';
-    if (slug === 'mack') return '/mack-logo.svg';
-    if (slug === 'daewoo') return '/daewoo-logo.svg';
-    if (slug === 'weichai') return '/weichai-logo.svg';
-    if (slug === 'allison') return '/allison-logo.svg';
-
-    if (slug === 'caterpillar') {
-        return `https://cdn.simpleicons.org/${slug}/000000`;
-    }
-
-    return `https://cdn.simpleicons.org/${slug}/ffffff`;
+    if (!brandName || failedLogos.value[brandName]) return null;
+    return getBrandBadgeLogoUrl(brandName);
 };
 
 const handleLogoError = (brandName) => {

@@ -44,15 +44,14 @@ class EstructuraCostosDetalleExport implements FromView, WithEvents, ShouldAutoS
 
     public function getCollection()
     {
-        $latestRate = ExchangeRate::where('source', 'BCV')->latest()->first();
-        $officialTasa = $latestRate ? (float) $latestRate->rate : 0;
+        $officialTasa = app(\App\Services\BcvRateService::class)->getLatestRate();
 
-        $query = Inventario::with('container', 'bill', 'maintenances');
+        $query = Inventario::with('container', 'activeBill', 'maintenances.items');
 
         // Status Filtering: Por defecto solo se incluye inventario disponible (excluye VENDIDO)
         if ($this->status === 'VENDIDO') {
             $query->where(function ($q) {
-                $q->where('status', 'VENDIDO')->orHas('bill');
+                $q->where('status', 'VENDIDO')->orWhere(fn ($sub) => $sub->withActiveBilling());
             });
         } elseif ($this->status === 'GARANTIA') {
             $query->whereIn('status', ['GARANTIA', 'GARANTÍA']);
@@ -65,13 +64,13 @@ class EstructuraCostosDetalleExport implements FromView, WithEvents, ShouldAutoS
         } else {
             // Por defecto (DISPONIBLE, ALL o sin especificar): Solo lo DISPONIBLE (NO VENDIDO)
             $query->where('status', '!=', 'VENDIDO')
-                ->whereDoesntHave('bill');
+                ->withoutActiveBilling();
         }
 
         // Date Filtering
         if ($this->startDate && $this->endDate) {
             if ($this->status === 'VENDIDO') {
-                $query->whereHas('bill', function ($q) {
+                $query->whereHas('activeBill', function ($q) {
                     $q->whereBetween('fecha', [$this->startDate, $this->endDate]);
                 });
             } else {
@@ -99,43 +98,24 @@ class EstructuraCostosDetalleExport implements FromView, WithEvents, ShouldAutoS
 
         $items = $query->orderBy('inventarios.id', 'desc')->get();
 
-        // Calculate exact cost structure fields for each item
-        return $items->map(function ($item) use ($officialTasa) {
-            $itemTasa = ((float)($item->tasa_bcv ?? 0) > 0) ? (float)$item->tasa_bcv : null;
-            $containerTasa = ($item->container && (float)$item->container->tasa_bcv > 0) ? (float)$item->container->tasa_bcv : null;
-            $tasa = $itemTasa ?? ($containerTasa ?? $officialTasa);
+        // Calculate exact cost structure fields for each item usando PricingService unificado
+        $pricingService = app(\App\Services\PricingService::class);
+        return $items->map(function ($item) use ($officialTasa, $pricingService) {
+            $structure = $pricingService->calculateStructure($item, $officialTasa);
 
-            $costoBs = (float) ($item->costo_importacion_unitario ?? 0);
-            $costoUsd = (float) ($item->costo ?? ($tasa > 0 && $costoBs > 0 ? round($costoBs / $tasa, 2) : 0));
-
-            $prorrateoBs = (float) ($item->prorrateo_gastos ?? ($item->container->prorrateo_gastos ?? 0));
-            $costoTallerBs = (float) $item->costo_taller;
-            $costoLandedBs = $costoBs + $prorrateoBs + $costoTallerBs;
-
-            $utilidadPercent = (float) ($item->porcentaje_utilidad ?? ($item->container->porcentaje_utilidad ?? 20));
-            
-            $baseImponibleBs = (float) ($item->price > 0 ? $item->price : round($costoLandedBs * (1 + ($utilidadPercent / 100)), 2));
-            $baseImponibleUsd = $tasa > 0 ? round($baseImponibleBs / $tasa, 2) : 0;
-
-            $ivaBs = round($baseImponibleBs * 0.16, 2);
-            $ivaUsd = $tasa > 0 ? round($ivaBs / $tasa, 2) : 0;
-
-            $precioConIvaBs = round($baseImponibleBs * 1.16, 2);
-            $precioVentaComercialUsd = (float) ($item->price_sale > 0 ? $item->price_sale : ($tasa > 0 ? round($precioConIvaBs / $tasa, 2) : 0));
-
-            $item->tasa_bcv_aplicada = $tasa;
-            $item->costo_usd_calc = $costoUsd;
-            $item->costo_bs_calc = $costoBs;
-            $item->prorrateo_bs_calc = $prorrateoBs;
-            $item->costo_taller_bs_calc = $costoTallerBs;
-            $item->costo_landed_bs_calc = $costoLandedBs;
-            $item->utilidad_percent_calc = $utilidadPercent;
-            $item->base_imponible_bs_calc = $baseImponibleBs;
-            $item->base_imponible_usd_calc = $baseImponibleUsd;
-            $item->iva_bs_calc = $ivaBs;
-            $item->iva_usd_calc = $ivaUsd;
-            $item->precio_con_iva_bs_calc = $precioConIvaBs;
-            $item->precio_venta_usd_calc = $precioVentaComercialUsd;
+            $item->tasa_bcv_aplicada = $structure['tasa_bcv'];
+            $item->costo_usd_calc = $structure['costo_usd'];
+            $item->costo_bs_calc = $structure['costo_bs'];
+            $item->prorrateo_bs_calc = $structure['prorrateo_bs'];
+            $item->costo_taller_bs_calc = $structure['costo_taller_bs'];
+            $item->costo_landed_bs_calc = $structure['costo_landed_bs'];
+            $item->utilidad_percent_calc = $structure['utilidad_percent'];
+            $item->base_imponible_bs_calc = $structure['base_imponible_bs'];
+            $item->base_imponible_usd_calc = $structure['base_imponible_usd'];
+            $item->iva_bs_calc = $structure['iva_bs'];
+            $item->iva_usd_calc = $structure['iva_usd'];
+            $item->precio_con_iva_bs_calc = $structure['precio_con_iva_bs'];
+            $item->precio_venta_usd_calc = $structure['precio_venta_usd'];
 
             return $item;
         });

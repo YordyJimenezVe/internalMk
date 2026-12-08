@@ -25,6 +25,16 @@ class Billing extends Model
         'warranty_months' => 'integer',
     ];
 
+    /**
+     * Scope para excluir facturas anuladas (incluye status NULL o distinto de ANULADA).
+     */
+    public function scopeActive($query)
+    {
+        return $query->where(function ($q) {
+            $q->whereNull('status')->orWhere('status', '!=', 'ANULADA');
+        });
+    }
+
     protected $fillable = [
         'fecha',
         'hora',

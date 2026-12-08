@@ -16,6 +16,7 @@ class Kernel extends ConsoleKernel
         $schedule->command('backup:clean')->daily()->at('02:00');
         $schedule->command('permissions:check-expiration')->everyMinute();
         $schedule->command('bitacora:cleanup')->daily();
+        $schedule->command('bcv:sync')->hourly()->withoutOverlapping();
     }
 
     /**

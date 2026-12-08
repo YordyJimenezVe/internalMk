@@ -167,7 +167,7 @@ import axios from 'axios';
                                 </div>
 
                                 <button @click="generateReport" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-4 px-4 rounded-2xl shadow-lg shadow-indigo-200 dark:shadow-none transition-all transform hover:scale-[1.02] active:scale-95 flex items-center justify-center">
-                                    <i class="fa-solid fa-cloud-arrow-down mr-2 text-lg"></i>Generar Docuemnto
+                                    <i class="fa-solid fa-cloud-arrow-down mr-2 text-lg"></i>Generar Documento
                                 </button>
                              </div>
                         </div>
@@ -183,7 +183,7 @@ import axios from 'axios';
                             <!-- Motores -->
                             <a :href="route('printLabels', 'motores')" target="_blank" class="group bg-gradient-to-br from-indigo-50 to-white dark:from-gray-900 dark:to-gray-800 p-6 rounded-2xl border border-indigo-100 dark:border-gray-700 hover:border-indigo-500 transition-all shadow-sm hover:shadow-xl transform hover:-translate-y-1">
                                 <div class="w-12 h-12 bg-indigo-500 rounded-xl flex items-center justify-center mb-4 text-white shadow-lg shadow-indigo-200 dark:shadow-none">
-                                    <i class="fa-solid fa-engine text-xl"></i>
+                                    <i class="fa-solid fa-gears text-xl"></i>
                                 </div>
                                 <h4 class="font-bold text-lg text-gray-800 dark:text-white mb-2">Etiquetas de Motores</h4>
                                 <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">Genera un PDF con etiquetas para todos los motores disponibles.</p>

@@ -2,13 +2,9 @@
 import AppLayout from '@/Layouts/AppLayout.vue';
 import DataTable from '@/Components/DataTable.vue';
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome';
-import { library } from '@fortawesome/fontawesome-svg-core';
-import { fas } from '@fortawesome/free-solid-svg-icons';
-import { fab } from '@fortawesome/free-brands-svg-icons';
 import { router, Link, usePage } from '@inertiajs/vue3';
 import { computed, reactive, ref } from 'vue';
-
-library.add(fas, fab);
+import { getBrandIconUrl } from '@/utils/brands';
 
 const props = defineProps({
   maintenances: Object,
@@ -90,117 +86,11 @@ const addMaintenance = () => {
     router.visit(route('createMaintenance'));
 };
 
-const getBrandSlug = (brand) => {
-    if (!brand) return null;
-    const b = brand.toLowerCase().trim();
-    
-    if (b === 'cat' || b.startsWith('cat ') || b.includes('caterpillar') || b.includes('caterpilar')) {
-        return 'caterpillar';
-    }
-    
-    if (b.includes('international') || b.includes('internacional')) {
-        return 'international';
-    }
-    
-    if (b.includes('mack')) {
-        return 'mack';
-    }
-    
-    if (b.includes('daewoo') || b.includes('daewo')) {
-        return 'daewoo';
-    }
-
-    if (b.includes('weichai') || b.includes('weichay')) {
-        return 'weichai';
-    }
-
-    if (b.includes('allison') || b.includes('alison')) {
-        return 'allison';
-    }
-    
-    const slugMap = {
-        'toyota': 'toyota',
-        'totota': 'toyota',
-        'hyundai': 'hyundai',
-        'ford': 'ford',
-        'nissan': 'nissan',
-        'nissn': 'nissan',
-        'nissa': 'nissan',
-        'honda': 'honda',
-        'chevrolet': 'chevrolet',
-        'kia': 'kia',
-        'mitsubishi': 'mitsubishi',
-        'jeep': 'jeep',
-        'jeepp': 'jeep',
-        'volkswagen': 'volkswagen',
-        'dodge': 'ram',
-        'dosge': 'ram',
-        'mazda': 'mazda',
-        'suzuki': 'suzuki',
-        'mercedes': 'mercedesbenz',
-        'bmw': 'bmw',
-        'fiat': 'fiat',
-        'isuzu': 'isuzu',
-        'hino': 'hino',
-        'jmc': 'jmc',
-        'lexus': 'lexus',
-        'audi': 'audi',
-        'volvo': 'volvo',
-        'chrysler': 'chrysler',
-        'renault': 'renault',
-        'peugeot': 'peugeot',
-        'cummins': 'cummins',
-        'cumins': 'cummins',
-        'daewoo': 'daewoo',
-        'daewo': 'daewoo',
-    };
-
-    for (const key in slugMap) {
-        if (b.includes(key)) return slugMap[key];
-    }
-    
-    return null;
-};
-
 const imageAttempts = ref({});
 
-const getBrandIcon = (brand, id) => {
-    const slug = getBrandSlug(brand);
-    if (!slug) return null;
-    
-    if (slug === 'cummins') {
-        return '/cummins-logo.svg';
-    }
-    
-    if (slug === 'international') {
-        return '/international-logo.svg';
-    }
-    
-    if (slug === 'mack') {
-        return '/mack-logo.svg';
-    }
-    
-    if (slug === 'daewoo') {
-        return '/daewoo-logo.svg';
-    }
+const getBrandIcon = (brand, id) => getBrandIconUrl(brand, imageAttempts.value[id] || 0);
 
-    if (slug === 'weichai') {
-        return '/weichai-logo.svg';
-    }
-
-    if (slug === 'allison') {
-        return '/allison-logo.svg';
-    }
-    
-    const urls = [
-        `https://cdn.simpleicons.org/${slug}/9ca3af`,
-        `https://vl.imgix.net/img/${slug}-logo.png`,
-        `https://logo.clearbit.com/${slug}.com`
-    ];
-    
-    const attempt = imageAttempts.value[id] || 0;
-    return attempt < urls.length ? urls[attempt] : null;
-};const handleImageError = (id) => {
+const handleImageError = (id) => {
     imageAttempts.value[id] = (imageAttempts.value[id] || 0) + 1;
 };
 

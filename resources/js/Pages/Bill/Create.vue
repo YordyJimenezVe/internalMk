@@ -1,6 +1,5 @@
 <script setup>
 import AppLayout from '@/Layouts/AppLayout.vue';
-import _ from 'lodash'; // Assuming lodash is installed
 import { ref } from 'vue';
 const props = defineProps({
   partidas: Object,
@@ -480,10 +479,10 @@ export default {
         }
     },
     mounted() {
-        // Convertimos a número, redondeamos a 2 decimales y aseguramos que sea string para tus regex
-        this.valueDivisa = parseFloat(this.tasa_bcv).toFixed(2);
+        // Conservar 4 decimales oficiales de la tasa BCV para evitar deriva de redondeo
+        this.valueDivisa = parseFloat(this.tasa_bcv || 0).toFixed(4);
 
-        // PRECIO DIVISA (Base Imponible en USD con utilidad ya cargada = 178.46)
+        // PRECIO DIVISA (Base Imponible en USD con utilidad ya cargada)
         let declaredUSD = parseFloat(this.$page.props.costo_declarado || 0);
         if (declaredUSD <= 0) {
             let costoUsd = parseFloat(this.data.costo || 0);
@@ -493,7 +492,7 @@ export default {
             }
             declaredUSD = costoUsd;
         }
-        this.priceDivisa = declaredUSD > 0 ? declaredUSD.toFixed(2) : '178.46';
+        this.priceDivisa = declaredUSD > 0 ? declaredUSD.toFixed(2) : '0.00';
 
         const initialUSD = this.data.price_sale || this.$page.props.costo_declarado || this.priceDivisa;
         this.pagoDivisa = parseFloat(initialUSD).toFixed(2);
@@ -627,14 +626,10 @@ export default {
             if (!this.priceDivisa) return;
 
             const usdFloat = this.normalizeUSD(this.priceDivisa);
-            const rateFloat = parseFloat(this.valueDivisa) || 0;
+            const rateFloat = this.normalizeUSD(this.valueDivisa);
 
-            const usdCents = Math.round(usdFloat * 100);
-            const rateCents = Math.round(rateFloat * 100);
-
-            // 1. BIG (Base Imponible en Bs)
-            const bigScale10000 = usdCents * rateCents;
-            const bigCents = Math.round(bigScale10000 / 100);
+            // 1. BIG (Base Imponible en Bs, usando precisión completa de la tasa BCV)
+            const bigCents = Math.round(usdFloat * rateFloat * 100);
             this.big = this.thousandsSeparator(String(bigCents));
 
             // 2. IVA (16%)

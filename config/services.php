@@ -36,4 +36,8 @@ return [
         'chat_id' => env('TELEGRAM_CHAT_ID'),
     ],
 
+    'bcv' => [
+        'verify_ssl' => env('BCV_VERIFY_SSL', true),
+    ],
+
 ];

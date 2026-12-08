@@ -136,6 +136,48 @@ const toggleDarkMode = () => {
     }
 };
 
+let notifTimer = null;
+let removeNavListener = null;
+let scannerTimeout = null;
+let scannerBuffer = '';
+
+const onScannerKeydown = (e) => {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)) {
+        return;
+    }
+
+    if (e.key === 'Enter') {
+        if (scannerBuffer.length > 3) {
+            e.preventDefault();
+            let scannedData = scannerBuffer;
+            scannerBuffer = '';
+
+            if (scannedData.includes("'")) {
+                scannedData = scannedData.replace(/'/g, '-');
+            }
+
+            router.post(route('scan.process'), { code: scannedData });
+        }
+        return;
+    }
+
+    if (e.key.length === 1) {
+        scannerBuffer += e.key;
+        if (scannerTimeout) clearTimeout(scannerTimeout);
+        scannerTimeout = setTimeout(() => {
+            scannerBuffer = '';
+        }, 200);
+    }
+};
+
+const onWindowFocus = () => fetchNotifications();
+
+const onVisibilityChange = () => {
+    if (document.visibilityState === 'visible') {
+        fetchNotifications();
+    }
+};
+
 onMounted(() => {
     // Restore sidebar preference
     const collapsed = localStorage.getItem('sidebarCollapsed');
@@ -143,73 +185,39 @@ onMounted(() => {
         isSidebarCollapsed.value = true;
     }
 
-    // Restore dark mode preference
+    // Restore dark/light mode preference cleanly
     const dark = localStorage.getItem('darkMode');
-    if (dark === 'true' || (!dark && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+    if (dark === 'true' || (dark === null && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
         isDarkMode.value = true;
         document.documentElement.classList.add('dark');
+    } else {
+        isDarkMode.value = false;
+        document.documentElement.classList.remove('dark');
     }
 
-    // --- GLOBAL SCANNER LISTENER ---
-    let scannerBuffer = '';
-    let scannerTimeout = null;
-
-    window.addEventListener('keydown', (e) => {
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
-            return;
-        }
-
-        if (e.key === 'Enter') {
-            if (scannerBuffer.length > 3) {
-                e.preventDefault(); // Stop any default form submission
-                let scannedData = scannerBuffer;
-                scannerBuffer = '';
-
-                if (scannedData.includes("'")) {
-                    scannedData = scannedData.replace(/'/g, '-');
-                }
-                
-                router.post(route('scan.process'), { code: scannedData });
-            }
-            return;
-        }
-
-        if (e.key.length === 1) {
-            scannerBuffer += e.key;
-            if (scannerTimeout) clearTimeout(scannerTimeout);
-            scannerTimeout = setTimeout(() => {
-                scannerBuffer = '';
-            }, 200);
-        }
-    });
+    window.addEventListener('keydown', onScannerKeydown);
 
     fetchNotifications();
 
     // Polling cada 15 segundos para mayor reactividad
-    const notifTimer = setInterval(fetchNotifications, 15000);
+    notifTimer = setInterval(fetchNotifications, 15000);
 
     // Refrescar de inmediato al navegar en la SPA
-    const removeNavListener = router.on('navigate', () => {
+    removeNavListener = router.on('navigate', () => {
         fetchNotifications();
     });
 
-    // Refrescar al volver a la pestaña o ventana del navegador
-    const onWindowFocus = () => fetchNotifications();
     window.addEventListener('focus', onWindowFocus);
-
-    const onVisibilityChange = () => {
-        if (document.visibilityState === 'visible') {
-            fetchNotifications();
-        }
-    };
     document.addEventListener('visibilitychange', onVisibilityChange);
+});
 
-    onUnmounted(() => {
-        clearInterval(notifTimer);
-        removeNavListener();
-        window.removeEventListener('focus', onWindowFocus);
-        document.removeEventListener('visibilitychange', onVisibilityChange);
-    });
+onUnmounted(() => {
+    if (notifTimer) clearInterval(notifTimer);
+    if (scannerTimeout) clearTimeout(scannerTimeout);
+    if (removeNavListener) removeNavListener();
+    window.removeEventListener('keydown', onScannerKeydown);
+    window.removeEventListener('focus', onWindowFocus);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
 });
 
 const switchToTeam = (team) => {

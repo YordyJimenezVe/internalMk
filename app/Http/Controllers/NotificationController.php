@@ -32,32 +32,34 @@ class NotificationController extends Controller
      */
     public function index()
     {
-        \App\Models\BillingRequest::cleanupNotifications();
-
         if (!$this->isAdminUser()) {
             return redirect()->route('dashboard')->with('error', 'No tiene permisos para acceder a esta sección.');
         }
 
-        // Obtener historial global de notificaciones enviadas
-        $allNotifications = DB::table('notifications')
+        // Obtener historial global de notificaciones enviadas precargando usuarios (sin N+1)
+        $rawNotifications = DB::table('notifications')
             ->orderBy('created_at', 'desc')
             ->limit(100)
-            ->get()
-            ->map(function ($notif) {
-                $data = json_decode($notif->data, true);
-                $notifiableUser = User::find($notif->notifiable_id);
-                return [
-                    'id' => $notif->id,
-                    'title' => $data['title'] ?? 'Sin Título',
-                    'message' => $data['message'] ?? '',
-                    'icon' => $data['icon'] ?? 'fa-bell',
-                    'color' => $data['color'] ?? 'indigo',
-                    'user_name' => $notifiableUser ? $notifiableUser->name : 'Usuario Desconocido',
-                    'user_email' => $notifiableUser ? $notifiableUser->email : '',
-                    'read_at' => $notif->read_at,
-                    'created_at' => $notif->created_at,
-                ];
-            });
+            ->get();
+
+        $userIds = $rawNotifications->pluck('notifiable_id')->filter()->unique()->values();
+        $usersById = User::whereIn('id', $userIds)->select('id', 'name', 'email')->get()->keyBy('id');
+
+        $allNotifications = $rawNotifications->map(function ($notif) use ($usersById) {
+            $data = json_decode($notif->data, true);
+            $notifiableUser = $usersById->get($notif->notifiable_id);
+            return [
+                'id' => $notif->id,
+                'title' => $data['title'] ?? 'Sin Título',
+                'message' => $data['message'] ?? '',
+                'icon' => $data['icon'] ?? 'fa-bell',
+                'color' => $data['color'] ?? 'indigo',
+                'user_name' => $notifiableUser ? $notifiableUser->name : 'Usuario Desconocido',
+                'user_email' => $notifiableUser ? $notifiableUser->email : '',
+                'read_at' => $notif->read_at,
+                'created_at' => $notif->created_at,
+            ];
+        });
 
         return Inertia::render('Notifications/AdminIndex', [
             'sentNotifications' => $allNotifications,
@@ -72,8 +74,6 @@ class NotificationController extends Controller
      */
     public function getUnread()
     {
-        \App\Models\BillingRequest::cleanupNotifications();
-        
         $user = auth()->user();
         if (!$user) {
             return response()->json(['unread_count' => 0, 'notifications' => []]);
